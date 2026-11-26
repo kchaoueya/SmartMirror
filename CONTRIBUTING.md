@@ -17,11 +17,18 @@ Chaque personne possède ses fichiers. Elle peut donc avancer sans bloquer les a
 
 | Personne | Fichiers |
 |---|---|
-| Salma | `src/vision/*` |
-| Tasnim | `src/render/*`, `public/assets/*` |
-| Eya | `src/main.js`, `src/state.js`, `src/ui/*`, `src/metrics/*`, `docs/*` |
+| Salma | `src/scripts/vision/*`, `src/pages/tests/*`, `src/scripts/pages-tests/*`, `tools/*` |
+| Tasnim | `src/scripts/render/*`, `src/pages/*` (boutique), `src/assets/*` |
+| Eya | `src/scripts/main.mjs`, `src/scripts/state.mjs`, `src/scripts/ui/*`, `src/scripts/metrics/*`, `src/index.html`, `src/styles.css`, `src/sw.mjs`, `docs/*` |
 
-`src/contracts.js` définit les données échangées entre modules. On ne le modifie **qu'avec l'accord des trois**.
+`src/scripts/contracts.mjs` définit les données échangées entre modules. On ne le modifie **qu'avec l'accord des trois**.
+
+## Où ranger un nouveau fichier
+
+L'arborescence est décrite dans le [README](README.md#parcourir-le-projet). En bref : tout le site est dans `src/`
+(racine servie par Vite) ; le JavaScript dans `src/scripts/`, les pages HTML dans `src/pages/`, les images et
+bibliothèques dans `src/assets/`. Un fichier qui doit être servi tel quel (sans être renommé par Vite) doit être
+ajouté à la liste `STATIC` de `vite.config.mjs`.
 
 ## Règles Git
 

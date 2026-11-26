@@ -9,20 +9,20 @@ Pour chaque image <dossier>/<catégorie>-<description>.(jpg|png) :
   4. contour : 1 px rogné et couleurs prolongées sous le bord (sinon liseré blanc du fond), alpha adouci ;
   5. ANCRES (coutures d'épaule, coins de l'ourlet) et centres de manche, calculés sur la silhouette avec
      la même méthode que tools/prepare-garment.mjs ; le squelette des bras en est déduit à l'exécution
-     (src/vision/skinning.mjs), il n'est donc PAS écrit dans le catalogue ;
+     (src/scripts/vision/skinning.mjs), il n'est donc PAS écrit dans le catalogue ;
   6. coefficients `fit` : valeurs par défaut de la catégorie, à calibrer (outil de calibration, bouton
-     « Copier »), comme le squelette (dev/skeleton-editor.html).
+     « Copier »), comme le squelette (src/pages/tests/skeleton-editor.html).
 
 Usage :
     python tools/prepare_garments.py raw-garments/vitonhd --source vitonhd --merge-catalog
 Options :
-    --out DOSSIER       sortie (défaut : public/assets/garments/vitonhd)
+    --out DOSSIER       sortie (défaut : src/assets/garments/vitonhd)
     --source vitonhd    ajoute "source" (jeu de données, identifiant, licence) à chaque entrée,
                         d'après <dossier>/sources.json écrit par fetch_vitonhd.py
-    --merge-catalog     ajoute / met à jour les entrées dans public/assets/garments/catalog.json
+    --merge-catalog     ajoute / met à jour les entrées dans src/assets/garments/catalog.json
                         sans toucher aux autres vêtements (sinon : entrées affichées seulement)
 Corriger les liserés d'une texture déjà préparée (sans la redétourer) :
-    python tools/prepare_garments.py --bleed public/assets/garments/pull-gris.png ...
+    python tools/prepare_garments.py --bleed src/assets/garments/pull-gris.png ...
 """
 from __future__ import annotations
 
@@ -35,8 +35,9 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-CATALOG = ROOT / "public" / "assets" / "garments" / "catalog.json"
-DEFAULT_OUT = ROOT / "public" / "assets" / "garments" / "vitonhd"
+SITE = ROOT / "src"  # racine du site (vite.config.mjs : root)
+CATALOG = SITE / "assets" / "garments" / "catalog.json"
+DEFAULT_OUT = SITE / "assets" / "garments" / "vitonhd"
 CATEGORIES = ("chemise", "pull", "tshirt", "veste")
 MAX_SIDE = 1024
 THUMB_SIDE = 256
@@ -365,9 +366,9 @@ def main(argv: list[str]) -> int:
     a = ap.parse_args(argv)
     out_dir = a.out.resolve()
     try:
-        url_prefix = "/" + out_dir.relative_to(ROOT / "public").as_posix()
+        url_prefix = "/" + out_dir.relative_to(SITE).as_posix()
     except ValueError:
-        print("--out doit être un dossier de public/ (la texture est servie par le site)")
+        print("--out doit être un dossier de src/ (la texture est servie par le site)")
         return 1
     sources = load_sources(a.folder, a.source) if a.source else {}
     photos = sorted(p for p in a.folder.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png"))

@@ -1,7 +1,7 @@
 # Pipeline CI/CD de SmartMirror AR.
 #  - CI : à chaque push et pull request → installation, tests (npm test), build Vite.
 #  - CD : seulement sur main, si la CI passe → déploiement de dist/ sur Netlify (HTTPS, servi à la racine du
-#    domaine : les chemins absolus /assets, /src/pages, /sw.mjs restent valides, contrairement à GitHub Pages
+#    domaine : les chemins absolus /assets, /pages, /sw.mjs restent valides, contrairement à GitHub Pages
 #    qui sert le site sous /SmartMirror/).
 # Secrets à créer dans GitHub (Settings → Secrets and variables → Actions) : NETLIFY_AUTH_TOKEN, NETLIFY_SITE_ID.
 name: CI/CD

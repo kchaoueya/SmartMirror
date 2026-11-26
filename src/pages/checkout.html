@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>SmartMirror — Commande</title>
   <meta name="theme-color" content="#2C2420" />
-  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/assets/icons/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&family=DM+Sans:wght@400;500;600&display=swap" />
   <style>
     :root {
@@ -90,8 +90,8 @@
 </head>
 <body>
 <nav>
-  <a href="/src/pages/home.html" class="nav-logo">Smart<span>Mirror</span></a>
-  <a href="/src/pages/cart.html" class="nav-back">← Panier</a>
+  <a href="/pages/home.html" class="nav-logo">Smart<span>Mirror</span></a>
+  <a href="/pages/cart.html" class="nav-back">← Panier</a>
 </nav>
 
 <div class="steps">
@@ -168,7 +168,7 @@
 
   /* Summary */
   const cart = getCart();
-  if (!cart.length) { window.location.href = '/src/pages/cart.html'; }
+  if (!cart.length) { window.location.href = '/pages/cart.html'; }
 
   const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
   document.getElementById('s-items').innerHTML = cart.map(i => `
@@ -230,7 +230,7 @@
       }
     };
     try { localStorage.setItem('sm_last_order', JSON.stringify(order)); localStorage.removeItem('sm_cart'); } catch {}
-    window.location.href = '/src/pages/merci.html';
+    window.location.href = '/pages/merci.html';
   });
 </script>
 </body>
