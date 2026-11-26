@@ -4,6 +4,9 @@
 #    domaine : les chemins absolus /assets, /pages, /sw.mjs restent valides, contrairement à GitHub Pages
 #    qui sert le site sous /SmartMirror/).
 # Secrets à créer dans GitHub (Settings → Secrets and variables → Actions) : NETLIFY_AUTH_TOKEN, NETLIFY_SITE_ID.
+# Versions fixées (même environnement pour toute l'équipe, la CI et Netlify) :
+#  - système : Ubuntu 26.04 LTS (label explicite, pas ubuntu-latest qui change de version sans prévenir) ;
+#  - Node.js : 26.13.1 (aussi dans netlify.toml et dans le README).
 name: CI/CD
 
 on:
@@ -16,15 +19,18 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  NODE_VERSION: '26.13.1'
+
 jobs:
   build:
     name: Tests et build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
       - run: npm ci
       - run: npm test
@@ -39,14 +45,14 @@ jobs:
     name: Déploiement Netlify
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: production
       url: ${{ steps.deploy.outputs.url }}
     steps:
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: ${{ env.NODE_VERSION }}
       - uses: actions/download-artifact@v5
         with:
           name: dist

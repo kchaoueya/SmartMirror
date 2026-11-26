@@ -5,7 +5,7 @@ Projet académique — Sup'Com, 2026/2027. Équipe : Salma Ibn Cheikh, Tasnim Se
 
 ## Faire marcher le projet
 
-**Prérequis** : [Node.js](https://nodejs.org/) 20 ou plus, un navigateur compatible WebGPU (Chrome ou Edge récents) et une webcam.
+**Prérequis** : [Node.js](https://nodejs.org/) 26.13.1 (version utilisée par la CI et Netlify), un navigateur compatible WebGPU (Chrome ou Edge récents) et une webcam.
 
 ```bash
 npm install        # une seule fois
@@ -117,6 +117,8 @@ Le site est déployé sur **Netlify** via GitHub Actions ([`.github/workflows/ci
 | @mediapipe/tasks-vision | 1.2.0 |
 | OpenCV.js | 4.13.0 (copie locale `src/assets/lib/opencv.js`) |
 | vite | 8.3.5 |
+| Node.js (CI, Netlify) | 26.13.1 |
+| Système de la CI | Ubuntu 26.04 LTS (`runs-on: ubuntu-26.04`) |
 
 ## Crédits
 

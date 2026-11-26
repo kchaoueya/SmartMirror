@@ -3,7 +3,7 @@
   publish = "dist"
 
 [build.environment]
-  NODE_VERSION = "20"
+  NODE_VERSION = "26.13.1" # même version que la CI (.github/workflows/ci-cd.yml)
 
 # Évite les erreurs 404 sur les pages du multi-page app
 [[redirects]]
