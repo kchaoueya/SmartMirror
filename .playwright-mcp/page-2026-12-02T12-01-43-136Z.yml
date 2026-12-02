@@ -1,0 +1,31 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - link "← Catalogue" [ref=e3] [cursor=pointer]:
+      - /url: /pages/home.html
+    - heading "SmartMirror AR" [level=1] [ref=e4]
+    - generic [ref=e5]: Chargement du modèle et des ressources…
+  - main [ref=e6]:
+    - generic [ref=e7]:
+      - paragraph [ref=e8]: Placez-vous de face, à environ 1,5–2 m, épaules et hanches visibles, avec un bon éclairage.
+      - button "Démarrer l'essayage" [disabled] [ref=e9]
+    - complementary [ref=e10]:
+      - heading "Catalogue" [level=2] [ref=e11]
+      - heading "Couleur" [level=2] [ref=e12]
+      - heading "Réglages" [level=2] [ref=e13]
+      - generic [ref=e14]:
+        - text: Taille
+        - slider "Taille" [ref=e15]: "1"
+        - status [ref=e16]: 100 %
+      - generic [ref=e17]:
+        - text: Décalage X
+        - slider "Décalage X" [ref=e18]: "0"
+        - status [ref=e19]: 0 %
+      - generic [ref=e20]:
+        - text: Décalage Y
+        - slider "Décalage Y" [ref=e21]: "0"
+        - status [ref=e22]: 0 %
+      - button "Réinitialiser" [ref=e23] [cursor=pointer]
+      - generic [ref=e24]:
+        - checkbox "Mode diagnostic" [ref=e25]
+        - text: Mode diagnostic
+      - button "Arrêter" [ref=e26] [cursor=pointer]

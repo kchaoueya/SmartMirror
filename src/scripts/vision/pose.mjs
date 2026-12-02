@@ -2,6 +2,14 @@
 // Détection corporelle avec MediaPipe Pose Landmarker (modèle préentraîné, aucun entraînement).
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import { LM } from '../contracts.mjs';
+import { measureBodyProfile, HIP_ROW } from './silhouette.mjs';
+
+/**
+ * Le masque de silhouette (même modèle, aucun coût d'inférence en plus) n'est LU que toutes les N inférences :
+ * sa copie GPU → CPU coûte quelques ms, et la largeur du corps ne change pas d'une image à l'autre
+ * (≈ 5 mesures/s à 15 inférences/s, lissées ensuite dans main.js).
+ */
+const MASK_EVERY = 3;
 
 export const MP_VERSION = '1.2.0'; // doit correspondre à package.json
 
@@ -63,6 +71,7 @@ export async function createPoseDetector({ model = 'lite' } = {}) {
     minPoseDetectionConfidence: 0.5,
     minPosePresenceConfidence: 0.5,
     minTrackingConfidence: 0.5,
+    outputSegmentationMasks: true, // silhouette : largeur réelle du corps (vêtement sur mesure, silhouette.js)
   });
 
   let landmarker;
@@ -77,7 +86,7 @@ export async function createPoseDetector({ model = 'lite' } = {}) {
 
   const loadMs = Math.round(performance.now() - t0);
   console.info(`[MediaPipe] modèle « ${model} », délégué ${delegate}, chargé en ${loadMs} ms`);
-  return { landmarker, delegate, model, loadMs, lastTimestamp: -1, lastVideoTime: -1, last: null };
+  return { landmarker, delegate, model, loadMs, lastTimestamp: -1, lastVideoTime: -1, last: null, count: 0 };
 }
 
 /**
@@ -123,6 +132,14 @@ export function detectTorso(detector, video, timestampMs) {
   detector.lastVideoTime = video.currentTime;
 
   const result = detector.landmarker.detectForVideo(video, ts);
+  try {
+    return readResult(detector, result, ts);
+  } finally {
+    result.close?.(); // libère les masques (mémoire GPU/WASM), qu'ils aient été lus ou non
+  }
+}
+
+function readResult(detector, result, ts) {
   const pose = result.landmarks?.[0];
   if (!pose) {
     detector.last = null;
@@ -143,7 +160,22 @@ export function detectTorso(detector, video, timestampMs) {
     rightWrist: pick(LM.RIGHT_WRIST),
     nose: pick(LM.NOSE),
     timestamp: ts,
+    // Contour du corps (silhouette.js), quand le masque a été lu : largeurs / largeur des épaules aux
+    // hauteurs PROFILE_ROWS (null : non mesurable, ex. bras collé) ; bodyWidth = celle des hanches.
+    bodyProfile: null,
+    bodyWidth: null,
   };
+  const mask = result.segmentationMasks?.[0];
+  if (mask && detector.count++ % MASK_EVERY === 0) {
+    try {
+      const profile = measureBodyProfile(
+        { data: mask.getAsFloat32Array(), width: mask.width, height: mask.height }, detector.last);
+      detector.last.bodyProfile = profile;
+      detector.last.bodyWidth = profile[HIP_ROW];
+    } catch (e) {
+      console.warn('[MediaPipe] masque de silhouette illisible :', e?.message ?? e);
+    }
+  }
   return detector.last;
 }
 

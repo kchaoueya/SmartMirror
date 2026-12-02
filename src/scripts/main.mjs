@@ -13,13 +13,14 @@ import { createPoseDetector, detectTorso, torsoReliability, MIN_VISIBILITY } fro
 import { OpticalFlowTracker } from './vision/tracker.mjs';
 import { TorsoFilter, EmaFilter } from './vision/filters.mjs';
 import { computeFrame, torsoToDisplay, isVisibleOnScreen } from './vision/coords.mjs';
-import { destinationCorners, computeTransform, estimateHips, torsoRatio, DEFAULT_TORSO_RATIO } from './vision/geometry.mjs';
+import { destinationCorners, computeTransform, estimateHips, torsoRatio, profileWarp, DEFAULT_TORSO_RATIO } from './vision/geometry.mjs';
+import { PROFILE_ROWS, HIP_ROW } from './vision/silhouette.mjs';
 import { prepareSkin, skinVertices, armTarget, stepBlend } from './vision/skinning.mjs';
 import { Placement, shoulderRatio, cornersOutside } from './vision/placement.mjs';
 
 import { createRenderer, THREE } from './render/renderer.mjs';
 import { GarmentMesh } from './render/garment-mesh.mjs';
-import { loadGarmentTexture } from './render/textures.mjs';
+import { loadGarmentTexture, sceneTint } from './render/textures.mjs';
 
 const INFERENCE_INTERVAL_MS = 66; // ≈ 15 inférences/s, à fixer après les mesures S1
 // Délai avant masquage (F08) : ≈ 7 inférences manquées à 15/s. Plus court, le vêtement clignote au moindre
@@ -40,6 +41,31 @@ const torsoFilter = new TorsoFilter({ mode: 'kalman' });
 // Proportions du buste de la personne (hauteur / largeur des épaules), apprises tant que les hanches sont
 // visibles, puis utilisées par le mode dégradé « épaules seules » (Salma, S5).
 const ratioFilter = new EmaFilter(0.1);
+// Contour RÉEL du corps (silhouette MediaPipe, silhouette.js) : largeur, en largeurs d'épaules, à chaque
+// hauteur de PROFILE_ROWS. Mesuré quand le buste est entier (une hauteur n'est retenue que si aucun bras n'y
+// touche le flanc), lissé, puis gardé pour cette personne. Largeur aux hanches → bas du vêtement
+// (destinationCorners) ; contour complet → flancs du vêtement (profileWarp).
+const profileFilters = PROFILE_ROWS.map(() => new EmaFilter(0.15));
+const bodyFilter = profileFilters[HIP_ROW];
+const profileValues = () => profileFilters.map((f) => f.value);
+
+// Éclairage de la pièce (textures.sceneTint) : la vidéo est réduite à 16 × 12 px et moyennée, toutes les
+// TINT_INTERVAL_MS (coût négligeable), puis lissée pour ne pas suivre les variations d'exposition de la caméra.
+const TINT_INTERVAL_MS = 400;
+const tintCanvas = document.createElement('canvas');
+tintCanvas.width = 16; tintCanvas.height = 12;
+const tintCtx = tintCanvas.getContext('2d', { willReadFrequently: true });
+const tint = [1, 1, 1];
+let lastTint = 0;
+
+function updateTint(now) {
+  if (now - lastTint < TINT_INTERVAL_MS || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+  lastTint = now;
+  tintCtx.drawImage(video, 0, 0, tintCanvas.width, tintCanvas.height);
+  const target = sceneTint(tintCtx.getImageData(0, 0, tintCanvas.width, tintCanvas.height).data);
+  for (let c = 0; c < 3; c++) tint[c] += 0.3 * (target[c] - tint[c]);
+  ctx.garment?.setTint(tint);
+}
 
 // Haut affiché : fit, taille et ancres ne changent qu'une fois sa texture chargée, pour ne jamais poser
 // l'ancienne texture avec les ancres de la nouvelle.
@@ -57,13 +83,13 @@ let faceOk = false;   // dernier nez détecté fiable et à l'écran (le flux op
 let lastFrame = null; // dimensions de l'affichage (largeur des épaules relative, coins hors de l'image)
 
 function selectGarment(g) {
-  return loadGarmentTexture(THREE, g.texture)
+  return loadGarmentTexture(THREE, g.texture, g)
     .then(tex => {
       ctx.garment?.setTexture(tex);
       shown = g;
       store.fit = g.fit;
       skin = prepareSkin(g);
-      ctx.garment?.setGeometry(skin.uv, skin.mesh.index, skin.mesh.part);
+      ctx.garment?.setGeometry(skin.uv, skin.mesh.index, skin.mesh.part, skin.shade);
     })
     .catch(e => console.warn('[Texture] chargement échoué :', e.message));
 }
@@ -91,6 +117,7 @@ function resetTracking() {
   ctx.tracker?.reset(null, video);
   torsoFilter.reset();
   ratioFilter.reset();
+  for (const f of profileFilters) f.reset();
   armBlend.left = armBlend.right = armGoal.left = armGoal.right = 0;
   bodyFull = faceOk = false;
 }
@@ -242,6 +269,8 @@ function loop(now) {
       if (level === 'full') {
         const r = torsoRatio(torso);
         if (r !== null) ratioFilter.update(r); // apprend les proportions de cette personne
+        // et son contour réel (vêtement sur mesure) : chaque hauteur mesurable met à jour la sienne.
+        raw.bodyProfile?.forEach((b, i) => { if (b > 0) profileFilters[i].update(b); });
       } else {
         torso = estimateHips(torso, ratioFilter.value ?? DEFAULT_TORSO_RATIO);
       }
@@ -269,6 +298,7 @@ function loop(now) {
   // 4. Homographie OpenCV.js (Salma) → maillage (Tasnim).
   let transform = null;
   let corners = null;
+  let warp = null;
   if (valid && ctx.cv) {
     const fit = store.fit ?? { ks: 1.35, kh: 1.25, dc: 0.12, db: 0.1 };
     // Offset XR (tilt mobile) ajouté aux réglages manuels utilisateur sans les écraser.
@@ -277,9 +307,11 @@ function loop(now) {
       dx: store.adjust.dx + xrTilt.roll  * XR_TILT_SCALE,
       dy: store.adjust.dy + xrTilt.pitch * XR_TILT_SCALE,
     };
-    corners = destinationCorners(store.landmarks, fit, adjustWithXR);
+    corners = destinationCorners(store.landmarks, fit, adjustWithXR, bodyFilter.value);
     const [texW, texH] = shown?.size ?? [1024, 1024];
     transform = computeTransform(ctx.cv, corners, texW, texH, shown?.anchors);
+    // Forme non rigide : les flancs du vêtement épousent le contour mesuré du corps (null tant qu'inconnu).
+    warp = profileWarp(store.landmarks, corners, PROFILE_ROWS, profileValues(), fit);
   }
   // 4 bis. Skinning des manches (Salma) : le buste garde l'homographie, les manches suivent les bras.
   // Le mélange avance d'au plus 0,15 par image : une manche ne saute jamais quand un bras apparaît ou se perd.
@@ -289,7 +321,7 @@ function loop(now) {
     const t0 = performance.now();
     const vertices = skinVertices({
       restVertices: skin.mesh.restVertices, weights: skin.weights, torsoH: transform.homography,
-      skeletonRest: skin.skeletonRest, armsCurrent: store.landmarks, armBlend, out: skin.vertices,
+      skeletonRest: skin.skeletonRest, armsCurrent: store.landmarks, armBlend, warp, out: skin.vertices,
     });
     skinMs += 0.05 * (performance.now() - t0 - skinMs);
     ctx.garment?.setVertices(vertices);
@@ -304,6 +336,9 @@ function loop(now) {
   showPlacement(view);
   ctx.garment?.setVisible(Boolean(valid && transform && view.visible));
 
+  // 4 quater. Éclairage de la pièce appliqué au vêtement (fin de l'effet « autocollant »).
+  if (valid) updateTint(now);
+
   // 5. Rendu WebGPU (Tasnim).
   if (ctx.gfx) { ctx.gfx.render(); renderRate.tick(now); }
 
@@ -312,6 +347,8 @@ function loop(now) {
     drawDiagnostic(diagCtx, seen, transform);
     const modeLabel = { full: 'buste complet', shoulders: 'épaules seules', none: '—' }[mode];
     stats.textContent = `rendu : ${renderRate.fps} img/s\ninférence : ${inferRate.fps} /s\nétat : ${store.state}\nmode : ${modeLabel}`
+      + `\ncontour du corps : ${profileFilters.some((f) => f.value) ? profileFilters.map((f) => f.value?.toFixed(2) ?? '—').join(' ') : 'mesure en attente (bras écartés du corps)'}`
+      + `\néclairage : ${tint.map((c) => c.toFixed(2)).join(' ')}`
       + `\nskinning : ${skinMs.toFixed(3)} ms (bras G ${armBlend.left.toFixed(2)}, D ${armBlend.right.toFixed(2)})`;
   }
 }

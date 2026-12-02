@@ -1,0 +1,25 @@
+- main [ref=f1e2]:
+  - complementary [ref=f1e6]:
+    - heading "Test skinning des manches" [level=2] [ref=f1e7]
+    - generic [ref=f1e8]:
+      - text: Vêtement
+      - combobox "Vêtement" [ref=f1e9]:
+        - option "T-shirt strass" [selected]
+        - option "T-shirt rayé"
+        - option "Pull gris"
+        - option "Pull jaune"
+        - option "Sweat"
+    - generic [ref=f1e10]:
+      - text: Fiabilité minimale des bras
+      - slider "Fiabilité minimale des bras 0.5" [ref=f1e11]: "0.5"
+      - text: "0.5"
+    - generic [ref=f1e12]:
+      - checkbox "Désactiver le skinning (homographie seule)" [ref=f1e13]
+      - text: Désactiver le skinning (homographie seule)
+    - generic [ref=f1e14]:
+      - checkbox "Afficher le squelette" [checked] [ref=f1e15]
+      - text: Afficher le squelette
+    - generic [ref=f1e16]: "Squelette : vert/rouge = repères MediaPipe lissés (fiable / non) ; jaune pointillé = os du vêtement au repos, ramenés à l'écran par l'homographie du buste."
+    - button "Démarrer" [ref=f1e17]
+    - button "Arrêter" [ref=f1e18]
+    - generic [ref=f1e19]: —

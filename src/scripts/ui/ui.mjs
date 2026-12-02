@@ -228,6 +228,13 @@ export function validateCatalog(json) {
       warnings.push(`${where} : source invalide ({ dataset, id, license }), ignorée`);
       delete garment.source;
     }
+    // neck (facultatif) : encolure [cx, cy, rx, ry] en pixels de texture, découpée au chargement
+    // (textures.cutNeck) pour que le cou de la personne passe DEVANT le dos du col. Mal formé : ignoré.
+    if (g.neck !== undefined && g.neck !== null
+      && !(Array.isArray(g.neck) && g.neck.length === 4 && g.neck.every(isNonNeg) && g.neck[2] > 0 && g.neck[3] > 0)) {
+      warnings.push(`${where} : neck invalide ([cx, cy, rx, ry]), encolure non découpée`);
+      delete garment.neck;
+    }
     garments.push(garment);
   });
   if (!garments.length) throw new Error('Catalogue vide : aucun vêtement utilisable');

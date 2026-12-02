@@ -28,8 +28,9 @@ export class GarmentMesh {
    * @param {Float32Array} uv  coordonnées de texture 0..1 (v vers le haut), 2 par sommet
    * @param {Uint32Array} index  triangles (3 indices chacun)
    * @param {Uint8Array} [layer]  0 = buste, 1 = manche, 1 par sommet
+   * @param {Float32Array} [shade]  ombrage de volume 0..1 par sommet (skinning.shadeVertices), multiplié à la texture
    */
-  setGeometry(uv, index, layer) {
+  setGeometry(uv, index, layer, shade) {
     const { THREE } = this;
     const count = uv.length / 2;
     const position = new Float32Array(count * 3);
@@ -38,8 +39,23 @@ export class GarmentMesh {
     geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(new THREE.BufferAttribute(index, 1));
+    if (shade) {
+      const color = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) color[i * 3] = color[i * 3 + 1] = color[i * 3 + 2] = shade[i];
+      geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
+    }
+    const mat = this.mesh.material;
+    if (mat.vertexColors !== Boolean(shade)) { mat.vertexColors = Boolean(shade); mat.needsUpdate = true; }
     this.mesh.geometry.dispose();
     this.mesh.geometry = geo;
+  }
+
+  /**
+   * Éclairage de la pièce (textures.sceneTint) : multiplie la couleur du vêtement, en sRGB 0..~1,1.
+   * @param {number[]} rgb
+   */
+  setTint(rgb) {
+    this.mesh.material.color.setRGB(rgb[0], rgb[1], rgb[2], this.THREE.SRGBColorSpace);
   }
 
   /** @param {Float32Array} vertices  [x0,y0, x1,y1, ...] pixels écran, dans l'ordre des sommets de la géométrie */

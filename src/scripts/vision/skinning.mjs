@@ -11,6 +11,7 @@
 // position COURANTE (repères MediaPipe lissés). Formules et justification : docs/vision_pipeline.md, §7.
 // « gauche » / « droite » = côtés À L'ÉCRAN (comme sl/sr) : le côté gauche de la texture va sur sl.
 import { isVisibleOnScreen } from './coords.mjs';
+import { HIP_SPACING, PROFILE_FADE } from './geometry.mjs';
 
 export const BONE = Object.freeze({ TORSO: 0, ARM_L: 1, FORE_L: 2, ARM_R: 3, FORE_R: 4 });
 export const JOINTS = Object.freeze(['shoulderL', 'shoulderR', 'elbowL', 'elbowR', 'wristL', 'wristR', 'hipL', 'hipR']);
@@ -19,17 +20,19 @@ export const JOINTS = Object.freeze(['shoulderL', 'shoulderR', 'elbowL', 'elbowR
 // épaule→hanche ≈ 0,29 T, bras ≈ 0,186 T, avant-bras ≈ 0,146 T ; ramenées à la hauteur du buste.
 const UPPER_ARM = 0.62; // longueur du bras / hauteur du buste
 const FOREARM = 0.5;    // longueur de l'avant-bras / hauteur du buste
-// Écart des hanches de MediaPipe (articulations) / écart des épaules : ≈ 0,6 chez l'adulte.
-const HIP_SPACING = 0.6;
+// Écart des hanches (articulations) / écart des épaules : HIP_SPACING (geometry.js), ≈ 0,6 chez l'adulte.
 
 // Poids (voir computeWeights) — en fraction de la hauteur du buste dans la texture.
 const ARM_RADIUS = 0.12;      // demi-largeur de la capsule du bras (≈ demi-largeur d'une manche)
 const FORE_RADIUS = 0.1;      // demi-largeur de la capsule de l'avant-bras
-const SHOULDER_REACH = 0.25;  // DANS le buste, le bras n'a de poids qu'à moins de cette distance de l'épaule
+const SHOULDER_REACH = 0.45;  // DANS le buste, le bras n'a de poids qu'à moins de cette distance de l'épaule : jusqu'à
+                              // l'aisselle, le flanc monte un peu avec le bras levé et rejoint le dessous de la manche  // DANS le buste, le bras n'a de poids qu'à moins de cette distance de l'épaule
                               // (< demi-largeur des épaules ≈ 0,35 : le milieu du torse ne bouge jamais)
 const EPS = 0.03;             // ε = (EPS·hauteur)² : largeur de la zone de mélange
 const SHORT_SLEEVE = 0.02;    // t-shirt : facteur appliqué à l'avant-bras (la manche s'arrête avant le coude)
-const ARMPIT = 0.3;           // aisselle ≈ 0,3 hauteur de buste sous l'épaule : fin de l'emmanchure cousue
+const ARMPIT = 0.3;           // emmanchure cousue jusqu'à l'aisselle (≈ 0,3 hauteur de buste sous l'épaule) : le dessous de la
+                              // manche reste relié au flanc (pas de trou sous le bras) ; la rotation partielle
+                              // (rotationBlend) déploie ce tissu en éventail quand le bras se lève
 
 // ─── Outils géométriques ────────────────────────────────────────────────────
 
@@ -152,12 +155,19 @@ export const PART = Object.freeze({ BODY: 0, SLEEVE: 1 });
  *   sommets en pixels de texture, ordre ligne par ligne dans chaque pièce ; index : triangles
  */
 export function buildSkinMesh(texW, texH, anchors, res = { cols: 24, rows: 32 }) {
+  // Bords de chaque pièce, fonction de la hauteur y. Avec ancres, la couture suit le CÔTÉ du vêtement
+  // (épaule → ourlet, seamX) et non une verticale : un bas plus large que les épaules reste dans le buste
+  // (sinon cette bande de flanc partait avec la manche, en lambeau).
+  const zero = () => 0, full = () => texW;
   const strips = anchors
-    ? [[0, anchors[0][0], PART.SLEEVE], [anchors[0][0], anchors[1][0], PART.BODY], [anchors[1][0], texW, PART.SLEEVE]]
-    : [[0, texW, PART.BODY]];
+    ? [[zero, (y) => seamX(anchors, 0, y), PART.SLEEVE],
+      [(y) => seamX(anchors, 0, y), (y) => seamX(anchors, 1, y), PART.BODY],
+      [(y) => seamX(anchors, 1, y), full, PART.SLEEVE]]
+    : [[zero, full, PART.BODY]];
+  const yMid = anchors ? (anchors[0][1] + anchors[3][1]) / 2 : texH / 2;
   const pieces = strips
-    .filter(([u0, u1]) => u1 - u0 > 1)
-    .map(([u0, u1, p]) => [u0, u1, p, Math.max(2, Math.round((res.cols * (u1 - u0)) / texW))]);
+    .filter(([u0, u1]) => u1(yMid) - u0(yMid) > 1)
+    .map(([u0, u1, p]) => [u0, u1, p, Math.max(2, Math.round((res.cols * (u1(yMid) - u0(yMid))) / texW))]);
   const count = pieces.reduce((n, [, , , cols]) => n + (cols + 1) * (res.rows + 1), 0);
   const restVertices = new Float32Array(count * 2);
   const part = new Uint8Array(count);
@@ -166,9 +176,11 @@ export function buildSkinMesh(texW, texH, anchors, res = { cols: 24, rows: 32 })
   for (const [u0, u1, p, cols] of pieces) {
     const first = v;
     for (let r = 0; r <= res.rows; r++) {
+      const y = (texH * r) / res.rows;
+      const a = u0(y), b = u1(y);
       for (let c = 0; c <= cols; c++) {
-        restVertices[v * 2] = u0 + ((u1 - u0) * c) / cols;
-        restVertices[v * 2 + 1] = (texH * r) / res.rows;
+        restVertices[v * 2] = a + ((b - a) * c) / cols;
+        restVertices[v * 2 + 1] = y;
         part[v++] = p;
       }
     }
@@ -182,6 +194,23 @@ export function buildSkinMesh(texW, texH, anchors, res = { cols: 24, rows: 32 })
   }
   return { restVertices, part, index, count };
 }
+
+/**
+ * Abscisse de la couture côté `side` (0 : gauche, 1 : droite) à la hauteur y : la plus EXTÉRIEURE entre la
+ * verticale de l'épaule et le segment épaule → ourlet des ancres. Bas plus large que les épaules (pull
+ * évasé) : le segment ; bas resserré (bord-côte d'un sweat) : la verticale, car le flanc descend droit
+ * avant le bord-côte. Dans les deux cas, tout le flanc reste dans le buste. Sous l'épaule, la couture est
+ * repoussée de SEAM_MARGIN vers l'extérieur : le flanc détouré dépasse souvent les ancres de quelques pixels,
+ * qui sinon partiraient avec le bras (fines bandes flottantes).
+ */
+export function seamX(anchors, side, y) {
+  const [A, B] = side === 0 ? [anchors[0], anchors[3]] : [anchors[1], anchors[2]];
+  const t = Math.min(1, Math.max(0, (y - A[1]) / ((B[1] - A[1]) || 1)));
+  const slanted = A[0] + (B[0] - A[0]) * t;
+  const margin = SEAM_MARGIN * (anchors[1][0] - anchors[0][0]) * smooth01((y - A[1]) / ((B[1] - A[1]) * 0.3 || 1));
+  return side === 0 ? Math.min(A[0], slanted) - margin : Math.max(A[0], slanted) + margin;
+}
+const SEAM_MARGIN = 0.03;
 
 /** Grille simple sur toute l'image (une pièce), ordre ligne par ligne — utile aux tests et au repli. */
 export function gridMesh(grid, texW, texH) {
@@ -234,7 +263,7 @@ export function computeWeights(skeletonPx, mesh, { category, anchors, pieces = B
   // côté buste (emmanchure cousue) ; sous l'aisselle, la couture de côté s'ouvre.
   const armpitY = Math.max(s.shoulderL[1], s.shoulderR[1]) + ARMPIT * torsoH;
   const band = 0.05 * torsoH;
-  const seams = anchors ? [anchors[0][0], anchors[1][0]] : [];
+  const seams = anchors ? [0, 1] : [];
 
   const pts = mesh.restVertices;
   const n = pts.length / 2;
@@ -248,7 +277,7 @@ export function computeWeights(skeletonPx, mesh, { category, anchors, pieces = B
     const sleeve = pieces && mesh.part?.[i] === PART.SLEEVE;
     if (sleeve) {
       affinities(x, y, dT, false, true, aff);
-      const seamDist = Math.min(...seams.map((sx) => Math.abs(x - sx)));
+      const seamDist = Math.min(...seams.map((side) => Math.abs(x - seamX(anchors, side, y))));
       const sew = smooth01(1 - seamDist / band) * smooth01((armpitY + band - y) / (2 * band));
       if (sew > 0) {
         affinities(x, y, dT, true, false, affBody);
@@ -332,7 +361,11 @@ export function boneTransform(restA, restB, curA, curB, widthScale = 1, out = ne
 
 // Tampons réutilisés d'une image à l'autre (aucune allocation par image).
 const T = Array.from({ length: 5 }, () => new Float64Array(6));
+// Même transformation, décomposée (pivot au repos, pivot courant, angle, étirement, axe au repos) :
+// sert à appliquer une FRACTION de la rotation (rotationBlend). [ax, ay, cx, cy, θ, s, ux, uy]
+const R = Array.from({ length: 5 }, () => new Float64Array(8));
 const blendOf = new Float64Array(5);
+const RB = [0, 0];
 const J = {}; // articulations au repos passées par H
 for (const k of JOINTS) J[k] = [0, 0];
 
@@ -345,10 +378,11 @@ for (const k of JOINTS) J[k] = [0, 0];
  * @param {Record<string, number[]>} o.skeletonRest  articulations au repos, pixels de texture
  * @param {{sl?, sr?, el?, er?, wl?, wr?}} o.armsCurrent  repères écran lissés (Point2D), bras facultatifs
  * @param {{left:number, right:number}} o.armBlend  0 = manche collée au buste (repli), 1 = suit le bras
+ * @param {object|null} [o.warp]  geometry.profileWarp : le buste épouse le contour du corps (sinon trapèze)
  * @param {Float32Array} [o.out]  tampon de sortie réutilisé
  * @returns {Float32Array} [x0, y0, …] pixels écran
  */
-export function skinVertices({ restVertices, weights, torsoH, skeletonRest, armsCurrent, armBlend, out }) {
+export function skinVertices({ restVertices, weights, torsoH, skeletonRest, armsCurrent, armBlend, warp = null, out }) {
   const n = restVertices.length / 2;
   out ??= new Float32Array(n * 2);
   const h = torsoH;
@@ -357,10 +391,12 @@ export function skinVertices({ restVertices, weights, torsoH, skeletonRest, arms
     const d = h[6] * p[0] + h[7] * p[1] + h[8];
     q[0] = (h[0] * p[0] + h[1] * p[1] + h[2]) / d;
     q[1] = (h[3] * p[0] + h[4] * p[1] + h[5]) / d;
+    // Articulations au repos déformées comme les sommets : les os des bras partent de la manche déformée.
+    if (warp) warpPoint(warp, q[0], q[1], q);
   }
   const a = armsCurrent ?? NO_ARMS;
-  sideTransforms(J.shoulderL, J.elbowL, J.wristL, a.sl, a.el, a.wl, T[BONE.ARM_L], T[BONE.FORE_L]);
-  sideTransforms(J.shoulderR, J.elbowR, J.wristR, a.sr, a.er, a.wr, T[BONE.ARM_R], T[BONE.FORE_R]);
+  sideTransforms(J.shoulderL, J.elbowL, J.wristL, a.sl, a.el, a.wl, BONE.ARM_L, BONE.FORE_L, -1);
+  sideTransforms(J.shoulderR, J.elbowR, J.wristR, a.sr, a.er, a.wr, BONE.ARM_R, BONE.FORE_R, 1);
   blendOf[BONE.TORSO] = 0;
   blendOf[BONE.ARM_L] = blendOf[BONE.FORE_L] = a.el && a.sl ? armBlend?.left ?? 0 : 0;
   blendOf[BONE.ARM_R] = blendOf[BONE.FORE_R] = a.er && a.sr ? armBlend?.right ?? 0 : 0;
@@ -369,21 +405,61 @@ export function skinVertices({ restVertices, weights, torsoH, skeletonRest, arms
   for (let i = 0; i < n; i++) {
     const u = restVertices[i * 2], v = restVertices[i * 2 + 1];
     const d = h[6] * u + h[7] * v + h[8];
-    const x = (h[0] * u + h[1] * v + h[2]) / d;
-    const y = (h[3] * u + h[4] * v + h[5]) / d;
-    // p' = H(p) + Σ w_k · blend_k · (T_k(H(p)) − H(p)) : le buste (blend 0) n'ajoute rien.
+    let x = (h[0] * u + h[1] * v + h[2]) / d;
+    let y = (h[3] * u + h[4] * v + h[5]) / d;
+    if (warp) { warpPoint(warp, x, y, WP); x = WP[0]; y = WP[1]; }
+    const b1 = bones[i * 2], b2 = bones[i * 2 + 1];
+    const s1 = w[i * 2] * blendOf[b1], s2 = w[i * 2 + 1] * blendOf[b2];
     let ox = x, oy = y;
-    for (let k = 0; k < 2; k++) {
-      const b = bones[i * 2 + k];
-      const s = w[i * 2 + k] * blendOf[b];
-      if (s === 0) continue;
-      const m = T[b];
-      ox += s * (m[0] * x + m[1] * y + m[4] - x);
-      oy += s * (m[2] * x + m[3] * y + m[5] - y);
+    if (s1 > 0 && s2 > 0) {
+      // Deux os du bras (bras + avant-bras, autour du coude) : mélange des positions (LBS),
+      // p' = H(p) + Σ s_k · (T_k(H(p)) − H(p)).
+      for (let k = 0; k < 2; k++) {
+        const m = T[k === 0 ? b1 : b2], s = k === 0 ? s1 : s2;
+        ox += s * (m[0] * x + m[1] * y + m[4] - x);
+        oy += s * (m[2] * x + m[3] * y + m[5] - y);
+      }
+    } else if (s1 > 0 || s2 > 0) {
+      // Buste + un os du bras (épaule, emmanchure) : on applique la FRACTION s de la rotation de l'os
+      // (rotationBlend) au lieu de mélanger les positions. Le mélange de positions tire en ligne droite
+      // entre « reste au buste » et « suit le bras » : pour un bras levé de 60 à 90°, le tissu se pince
+      // vers l'épaule et la manche paraît coupée net. La rotation partielle déploie le tissu en éventail.
+      rotationBlend(R[s1 > 0 ? b1 : b2], s1 > 0 ? s1 : s2, x, y, RB);
+      ox = RB[0]; oy = RB[1];
     }
     out[i * 2] = ox;
     out[i * 2 + 1] = oy;
   }
+  return out;
+}
+
+const WP = [0, 0];
+
+/**
+ * Contour du corps (geometry.profileWarp) : la rangée du vêtement à la hauteur du point est mise à l'échelle
+ * autour de son milieu, en travers du buste. Fonction continue de la position : deux sommets confondus
+ * (bord de couture doublé) restent confondus, la couture ne s'ouvre pas.
+ * @param {object} wp  profileWarp()  @param {number} x  @param {number} y  @param {number[]} out  [x', y']
+ */
+export function warpPoint(wp, x, y, out) {
+  const { S, u, n, h, At, Ab, Ct, Cb, rows, scale } = wp;
+  const along = (x - S.x) * n.x + (y - S.y) * n.y;
+  const f = along / h;
+  let s;
+  if (f <= PROFILE_FADE) s = 1;
+  else if (f < rows[0]) s = 1 + (scale[0] - 1) * smooth01((f - PROFILE_FADE) / (rows[0] - PROFILE_FADE));
+  else if (f >= rows[rows.length - 1]) s = scale[rows.length - 1];
+  else {
+    let i = 0;
+    while (f >= rows[i + 1]) i++;
+    s = scale[i] + (scale[i + 1] - scale[i]) * ((f - rows[i]) / (rows[i + 1] - rows[i]));
+  }
+  // Milieu de la rangée du vêtement (suit le bassin décalé), puis écart en travers mis à l'échelle.
+  const t = Math.min(1, Math.max(0, (along - At) / (Ab - At)));
+  const cx = Ct.x + (Cb.x - Ct.x) * t, cy = Ct.y + (Cb.y - Ct.y) * t;
+  const a = (x - cx) * u.x + (y - cy) * u.y;
+  out[0] = x + (s - 1) * a * u.x;
+  out[1] = y + (s - 1) * a * u.y;
   return out;
 }
 
@@ -395,17 +471,76 @@ const NO_ARMS = Object.freeze({});
 const CS = [0, 0], CE = [0, 0], CW = [0, 0]; // repères courants (épaule, coude, poignet), réutilisés
 
 /** Transformations du bras et de l'avant-bras d'un côté (os au repos → repères courants). */
-function sideTransforms(rs, re, rw, cs, ce, cw, tArm, tFore) {
-  if (!cs || !ce) { identity(tArm); identity(tFore); return; }
+function sideTransforms(rs, re, rw, cs, ce, cw, arm, fore, outward) {
+  if (!cs || !ce) { identity(T[arm]); identity(T[fore]); noRotation(R[arm]); noRotation(R[fore]); return; }
   CS[0] = cs.x; CS[1] = cs.y;
   clampStretch(rs, re, CS[0], CS[1], ce.x, ce.y, CE);
-  boneTransform(rs, re, CS, CE, 1, tArm);
+  clampInward(rs, re, CS, CE, outward);
+  boneTransform(rs, re, CS, CE, 1, T[arm]);
+  boneParams(rs, re, CS, CE, R[arm]);
   if (cw) {
     clampStretch(re, rw, CE[0], CE[1], cw.x, cw.y, CW);
-    boneTransform(re, rw, CE, CW, 1, tFore);
+    boneTransform(re, rw, CE, CW, 1, T[fore]);
+    boneParams(re, rw, CE, CW, R[fore]);
   } else {
-    tFore.set(tArm); // poignet absent : l'avant-bras prolonge le bras (manche rigide)
+    T[fore].set(T[arm]); // poignet absent : l'avant-bras prolonge le bras (manche rigide)
+    R[fore].set(R[arm]);
   }
+}
+
+/** Décomposition de boneTransform : [ax, ay, cx, cy, θ, s, ux, uy] (θ : angle de l'os au repos à l'os courant). */
+function boneParams(restA, restB, curA, curB, out) {
+  const r0x = restB[0] - restA[0], r0y = restB[1] - restA[1];
+  const r1x = curB[0] - curA[0], r1y = curB[1] - curA[1];
+  const l0 = Math.hypot(r0x, r0y), l1 = Math.hypot(r1x, r1y);
+  out[0] = restA[0]; out[1] = restA[1]; out[2] = curA[0]; out[3] = curA[1];
+  if (l0 < 1e-9 || l1 < 1e-9) { out[4] = 0; out[5] = 1; out[6] = 1; out[7] = 0; return out; }
+  out[4] = Math.atan2(r0x * r1y - r0y * r1x, r0x * r1x + r0y * r1y);
+  out[5] = l1 / l0;
+  out[6] = r0x / l0; out[7] = r0y / l0;
+  return out;
+}
+
+function noRotation(r) { r.fill(0); r[5] = 1; r[6] = 1; }
+
+/**
+ * Fraction w ∈ [0, 1] de la transformation d'un os, par interpolation de ses PARAMÈTRES : pivot
+ * A + w·(C − A), angle w·θ, étirement 1 + w·(s − 1) le long de l'os. w = 1 : exactement boneTransform ;
+ * w = 0 : identité. Contrairement au mélange des positions, la distance au pivot est conservée : pas de
+ * pincement pour les grandes rotations.
+ * @param {Float64Array} r  boneParams  @param {number} w  @param {number} x  @param {number} y
+ * @param {number[]} out  [x', y']
+ */
+export function rotationBlend(r, w, x, y, out) {
+  const ax = r[0], ay = r[1], ux = r[6], uy = r[7];
+  const dx = x - ax, dy = y - ay;
+  const along = dx * ux + dy * uy, across = -dx * uy + dy * ux;
+  const a = Math.atan2(uy, ux) + w * r[4];
+  const vx = Math.cos(a), vy = Math.sin(a);
+  const s = 1 + w * (r[5] - 1);
+  out[0] = ax + w * (r[2] - ax) + s * along * vx - across * vy;
+  out[1] = ay + w * (r[3] - ay) + s * along * vy + across * vx;
+  return out;
+}
+
+// Rotation du bras VERS le corps bornée à MAX_INWARD au-delà de la manche de la photo : bras le long du corps,
+// une manche qui suivrait exactement le bras pivoterait par-dessus le buste (ourlet en travers du ventre,
+// intérieur de la manche visible). Une vraie manche s'écarte un peu du bras ; l'avant-bras, lui, suit.
+const MAX_INWARD = 0.26; // ≈ 15°
+
+/**
+ * Coude courant E ramené pour que l'os épaule → coude ne pivote pas vers le corps de plus de MAX_INWARD
+ * par rapport à l'os au repos. Angles mesurés depuis la verticale descendante, positifs vers l'extérieur.
+ * @param {number} outward  −1 côté gauche de l'écran, +1 côté droit
+ */
+function clampInward(restS, restE, S, E, outward) {
+  const phi = (dx, dy) => Math.atan2(outward * dx, dy);
+  const rest = phi(restE[0] - restS[0], restE[1] - restS[1]);
+  const dx = E[0] - S[0], dy = E[1] - S[1];
+  if (phi(dx, dy) >= rest - MAX_INWARD) return;
+  const len = Math.hypot(dx, dy), a = rest - MAX_INWARD;
+  E[0] = S[0] + outward * len * Math.sin(a);
+  E[1] = S[1] + len * Math.cos(a);
 }
 
 /** Point courant B ramené pour que |B − A| / |os au repos| reste dans [MIN_STRETCH, MAX_STRETCH]. */
@@ -454,8 +589,9 @@ export const SKIN_RES = Object.freeze({ cols: 24, rows: 32 });
  * en cache : au changement de haut, seul le premier affichage paie le calcul des poids.
  * @param {object} garment  entrée du catalogue (size, fit, anchors?, sleeves?, skeleton?, category?)
  * @param {{cols:number, rows:number}} [res]
- * @returns {{skeleton, skeletonRest, mesh, weights, uv: Float32Array, vertices: Float32Array}}
+ * @returns {{skeleton, skeletonRest, mesh, weights, uv: Float32Array, shade: Float32Array, vertices: Float32Array}}
  *   uv : coordonnées de texture 0..1 (v vers le haut, convention three.js) pour GarmentMesh.setGeometry ;
+ *   shade : ombrage de volume par sommet (shadeVertices) ;
  *   vertices : tampon de sortie réutilisé par skinVertices
  */
 export function prepareSkin(garment, res = SKIN_RES) {
@@ -471,7 +607,63 @@ export function prepareSkin(garment, res = SKIN_RES) {
     uv[i * 2] = mesh.restVertices[i * 2] / texW;
     uv[i * 2 + 1] = 1 - mesh.restVertices[i * 2 + 1] / texH; // texture retournée (flipY), comme PlaneGeometry
   }
-  const out = { res, skeleton, skeletonRest, mesh, weights, uv, vertices: new Float32Array(mesh.count * 2) };
+  const shade = shadeVertices(skeletonRest, mesh, weights, garment.anchors ?? null);
+  const out = { res, skeleton, skeletonRest, mesh, weights, uv, shade, vertices: new Float32Array(mesh.count * 2) };
   prepared.set(garment, out);
   return out;
+}
+
+// ─── Ombrage de volume ──────────────────────────────────────────────────────
+
+// Assombrissement maximal (fraction de la luminosité) : flancs du buste, bords des manches, bas du vêtement.
+const BODY_SHADE = 0.28;
+const SLEEVE_SHADE = 0.22;
+const HEM_SHADE = 0.06;
+
+/**
+ * Ombrage de volume par sommet, calculé UNE fois par vêtement (espace texture), multiplié à la texture au rendu
+ * (couleur de sommet). La photo produit est éclairée de face, uniformément, en studio : posée telle quelle sur
+ * un corps, elle paraît plate (« autocollant »). Un corps est arrondi : la lumière de face éclaire le milieu
+ * du buste et rase les flancs. On assombrit donc :
+ *  - le buste vers ses flancs (milieu intact, puis jusqu'à −BODY_SHADE au bord, comme un cylindre) ;
+ *  - les manches vers leurs bords (distance à l'axe épaule → coude → poignet, même idée) ;
+ *  - légèrement le bas du vêtement (le haut du buste reçoit plus de lumière).
+ * Mélange buste / manche selon le poids du buste au sommet (computeWeights) : la valeur est continue à la
+ * couture d'épaule (sommets doublés, mêmes poids), donc aucune ligne visible.
+ * @param {Record<string, number[]>} s  squelette au repos, pixels de texture
+ * @param {{restVertices: Float32Array, count: number}} mesh
+ * @param {{bones: Uint8Array, w: Float32Array}} weights
+ * @param {number[][]|null} anchors
+ * @returns {Float32Array} un facteur 0..1 par sommet
+ */
+export function shadeVertices(s, mesh, weights, anchors) {
+  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const sM = mid(s.shoulderL, s.shoulderR), hM = mid(s.hipL, s.hipR);
+  const torsoH = Math.hypot(hM[0] - sM[0], hM[1] - sM[1]) || 1;
+  // Bords du buste : ancres (épaule → ourlet de chaque côté) ; sans ancres, épaules → hanches élargies.
+  const [tl, tr, br, bl] = anchors ?? [
+    [s.shoulderL[0], s.shoulderL[1]], [s.shoulderR[0], s.shoulderR[1]],
+    [s.hipR[0] + (s.shoulderR[0] - s.shoulderL[0]) * 0.2, s.hipR[1]], [s.hipL[0] - (s.shoulderR[0] - s.shoulderL[0]) * 0.2, s.hipL[1]],
+  ];
+  const edgeX = (A, B, y) => A[0] + (B[0] - A[0]) * Math.min(1, Math.max(0, (y - A[1]) / ((B[1] - A[1]) || 1)));
+  const armR = ARM_RADIUS * torsoH * 1.4;
+  const limbs = [[s.shoulderL, s.elbowL, s.wristL], [s.shoulderR, s.elbowR, s.wristR]];
+
+  const shade = new Float32Array(mesh.count);
+  const pts = mesh.restVertices;
+  for (let i = 0; i < mesh.count; i++) {
+    const x = pts[i * 2], y = pts[i * 2 + 1];
+    const xl = edgeX(tl, bl, y), xr = edgeX(tr, br, y);
+    const half = Math.max(1, (xr - xl) / 2);
+    const tb = Math.abs(x - (xl + xr) / 2) / half;
+    const body = 1 - BODY_SHADE * smooth01((tb - 0.45) / 0.6);
+    let d = Infinity;
+    for (const [S, E, W] of limbs) d = Math.min(d, segDist(x, y, S[0], S[1], E[0], E[1]), segDist(x, y, E[0], E[1], W[0], W[1]));
+    const sleeve = 1 - SLEEVE_SHADE * smooth01((d / armR - 0.3) / 0.8);
+    let wT = 0;
+    for (let k = 0; k < 2; k++) if (weights.bones[i * 2 + k] === BONE.TORSO) wT += weights.w[i * 2 + k];
+    const hem = 1 - HEM_SHADE * smooth01((y - sM[1]) / (hM[1] - sM[1] || 1));
+    shade[i] = (wT * body + (1 - wT) * sleeve) * hem;
+  }
+  return shade;
 }
