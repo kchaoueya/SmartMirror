@@ -6,11 +6,11 @@ Chaque section renvoie au fichier qui l'implémente et précise son état d'avan
 
 | Étape | Fichier | État |
 |---|---|---|
-| Repères corporels (MediaPipe) | `src/vision/pose.js` | implémenté (S2) |
-| Conversion vers l'affichage | `src/vision/coords.js` | implémenté et testé (S2) |
-| Points de destination + homographie | `src/vision/geometry.js` | spécifié ici, à implémenter (S3) |
-| Flux optique de Lucas–Kanade | `src/vision/tracker.js` | implémenté et testé (S4) |
-| Lissage EMA / Kalman | `src/vision/filters.js` | EMA implémenté, Kalman à faire (S4) |
+| Repères corporels (MediaPipe) | `src/scripts/vision/pose.mjs` | implémenté (S2) |
+| Conversion vers l'affichage | `src/scripts/vision/coords.mjs` | implémenté et testé (S2) |
+| Points de destination + homographie | `src/scripts/vision/geometry.mjs` | spécifié ici, à implémenter (S3) |
+| Flux optique de Lucas–Kanade | `src/scripts/vision/tracker.mjs` | implémenté et testé (S4) |
+| Lissage EMA / Kalman | `src/scripts/vision/filters.mjs` | EMA implémenté, Kalman à faire (S4) |
 
 Vue d'ensemble d'une image :
 
@@ -25,7 +25,7 @@ caméra ──► MediaPipe (≈15 /s) ──► 4 repères normalisés ──�
 ## 1. Repères corporels (MediaPipe Pose Landmarker)
 
 Le modèle `pose_landmarker_lite` détecte 33 repères sur le corps.
-Le projet n'utilise que quatre d'entre eux, définis dans `src/contracts.js` :
+Le projet n'utilise que quatre d'entre eux, définis dans `src/scripts/contracts.mjs` :
 
 | Symbole | Indice MediaPipe | Signification |
 |---------|-----------------|---------------|
@@ -37,14 +37,14 @@ Le projet n'utilise que quatre d'entre eux, définis dans `src/contracts.js` :
 Chaque repère est restitué en coordonnées normalisées `(nx, ny) ∈ [0, 1]²`
 dans le repère de l'image vidéo brute, avec une visibilité `v ∈ [0, 1]`.
 
-Le modèle et le moteur WebAssembly sont servis en local (`public/mediapipe/`) :
+Le modèle et le moteur WebAssembly sont servis en local (`src/assets/lib/mediapipe/`) :
 la détection fonctionne hors ligne. L'inférence s'exécute entièrement dans le navigateur
 (GPU via WebGL, sinon CPU) ; aucune image ne quitte la machine.
 
 ### 1.1 Conversion vers le repère d'affichage
 
 L'affichage applique `object-fit: cover` et un effet miroir (`scaleX(-1)`).
-La conversion est faite dans `src/vision/coords.js` :
+La conversion est faite dans `src/scripts/vision/coords.mjs` :
 
 ```
 s  = max(displayW / videoW,  displayH / videoH)   // facteur cover
@@ -73,7 +73,7 @@ C'est ce comportement qui est vérifié par les tests unitaires de `coords.test.
 
 MediaPipe fournit une valeur de visibilité `v ∈ [0, 1]` pour chaque repère.
 Un repère est considéré valide si `v ≥ θ`.
-Le seuil est fixé à `θ = 0.5` (`MIN_VISIBILITY` dans `src/vision/pose.js`).
+Le seuil est fixé à `θ = 0.5` (`MIN_VISIBILITY` dans `src/scripts/vision/pose.mjs`).
 Si au moins un des quatre repères est invalide, la détection est rejetée pour
 cette image (`isTorsoReliable()` dans `pose.js`).
 
@@ -104,7 +104,7 @@ C₃ = B + (kh·w/2)·u    C₄ = B − (kh·w/2)·u     // bas-droit, bas-gauch
 ```
 
 Les coins sont construits dans le repère du buste `(u, a)` et non dans celui de l'écran :
-quand la personne penche les épaules, le vêtement tourne avec elle (testé dans `tests/geometry.test.mjs`).
+quand la personne penche les épaules, le vêtement tourne avec elle (testé dans `src/scripts/tests/geometry.test.mjs`).
 Si `w` ou `h` < 20 px (buste de profil ou trop loin), `destinationCorners` renvoie `null`.
 
 | Coefficient | Rôle | Exemple |
@@ -116,7 +116,7 @@ Si `w` ou `h` < 20 px (buste de profil ou trop loin), `destinationCorners` renvo
 
 Note : `ks` et `kh` sont tous les deux des facteurs **latéraux** (ils élargissent
 le vêtement sur les côtés). Ils s'appliquent à `w` (largeur inter-épaules),
-pas à `h`. C'est ce que confirme `src/contracts.js` : `kh` = "élargissement
+pas à `h`. C'est ce que confirme `src/scripts/contracts.mjs` : `kh` = "élargissement
 des hanches" (et non de la hauteur totale).
 
 Les réglages manuels de l'utilisateur (`adjust.scale`, `adjust.dx`, `adjust.dy`)
@@ -207,7 +207,7 @@ repères :  MediaPipe ─► flux LK ──────► MediaPipe ───�
 ```
 
 À 15 inférences/s, le flux optique comble une image caméra sur deux. Son apport grandit
-quand l'inférence ralentit (modèle `full`/`heavy`, machine lente) : la page `dev/pose-test.html`
+quand l'inférence ralentit (modèle `full`/`heavy`, machine lente) : la page `src/pages/tests/pose-test.html`
 permet de le constater en réglant l'inférence à 5/s.
 
 Le suivi se fait sur une **image réduite en niveaux de gris** (320 px de large, hauteur selon
@@ -376,7 +376,7 @@ différent selon la source (`TorsoLandmarks.source`).
 
 ## 5. Validation
 
-Tests automatisés (`npm test`, `tests/coords.test.mjs` et `tests/tracker.test.mjs`).
+Tests automatisés (`npm test`, `src/scripts/tests/coords.test.mjs` et `src/scripts/tests/tracker.test.mjs`).
 Les tests du tracker utilisent le **vrai OpenCV.js** du projet sur des images synthétiques
 (texture multi-échelle déplacée d'une quantité connue) :
 
@@ -388,7 +388,7 @@ Les tests du tracker utilisent le **vrai OpenCV.js** du projet sur des images sy
 | hanche masquée (occlusion) | hanche rejetée, replacée à ±0,5 px avec le buste | 11,2 |
 | aucune détection pendant > 500 ms | suivi abandonné | — |
 
-Sur la caméra, `dev/pose-test.html` affiche la source de chaque repère (détection / flux /
+Sur la caméra, `src/pages/tests/pose-test.html` affiche la source de chaque repère (détection / flux /
 rejeté), les erreurs de corrélation et les compteurs de rejets, pour régler les seuils (S6).
 
 ---

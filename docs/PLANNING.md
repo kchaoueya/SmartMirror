@@ -2,13 +2,13 @@
 
 Chaque personne possède ses propres fichiers (voir le tableau ci-dessous).
 Elle peut donc committer chaque semaine sans bloquer les autres.
-Les points de jonction entre modules sont définis dans `src/contracts.js`.
+Les points de jonction entre modules sont définis dans `src/scripts/contracts.mjs`.
 
 | Personne | Domaine | Fichiers principaux |
 |---|---|---|
-| **Salma** | Vision : caméra, MediaPipe, OpenCV.js (flux optique, homographie, filtres) | `src/vision/*` |
-| **Tasnim** | Rendu : Three.js/WebGPU, maillage, textures, recoloration OpenCV | `src/render/*`, `public/assets/*` |
-| **Eya** | Application : états, interface, catalogue, diagnostic, métriques, recette | `src/main.js`, `src/state.js`, `src/ui/*`, `src/metrics/*`, `docs/*` |
+| **Salma** | Vision : caméra, MediaPipe, OpenCV.js (flux optique, homographie, filtres) | `src/scripts/vision/*` |
+| **Tasnim** | Rendu : Three.js/WebGPU, maillage, textures, recoloration OpenCV | `src/scripts/render/*`, `src/assets/*` |
+| **Eya** | Application : états, interface, catalogue, diagnostic, métriques, recette | `src/scripts/main.mjs`, `src/scripts/state.mjs`, `src/scripts/ui/*`, `src/scripts/metrics/*`, `docs/*` |
 
 Les trois personnes utilisent OpenCV.js. Chacune pourra donc l'expliquer en soutenance :
 

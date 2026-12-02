@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync, statSync, createReadStream, cpSync, copyFileSync } from 'node:fs';
+import { resolve, join, extname, sep } from 'node:path';
 
 // localhost est un contexte sécurisé : caméra, WebGPU, WebXR et Service Worker fonctionnent sans HTTPS.
 // Pour ouvrir le projet depuis un AUTRE appareil (téléphone, autre PC du réseau) il faut HTTPS :
@@ -17,29 +17,81 @@ const CERT = 'certs/dev-cert.pem';
 const KEY = 'certs/dev-key.pem';
 const hasLocalCert = existsSync(CERT) && existsSync(KEY);
 
+// Racine du site : src/ (index.html, pages/, scripts/, assets/, sw.mjs, manifest.webmanifest).
+// L'adresse /pages/home.html correspond donc au fichier src/pages/home.html.
+const ROOT = resolve('src');
+
+// Fichiers servis TELS QUELS, à la même adresse, en développement comme après le build (rôle de l'ancien
+// dossier public/) : Vite ne doit ni les renommer ni les transformer.
+//  - sw.mjs : un Service Worker doit garder une adresse fixe, à la racine du site ;
+//  - manifest.webmanifest, icônes, vêtements (lus par le catalogue et le Service Worker) ;
+//  - assets/lib : OpenCV.js (11 Mo) et MediaPipe (WASM, modèle), chargés à l'exécution par leur adresse.
+// garments/sources (photos originales) n'est pas publié.
+const STATIC = ['sw.mjs', 'manifest.webmanifest', 'assets/icons', 'assets/garments', 'assets/lib'];
+const NOT_PUBLISHED = [join('assets', 'garments', 'sources')];
+const TYPES = {
+  '.mjs': 'text/javascript', '.js': 'text/javascript', '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.task': 'application/octet-stream', '.md': 'text/plain; charset=utf-8',
+};
+
+function staticFiles() {
+  const isStatic = (rel) => STATIC.some((p) => rel === p || rel.startsWith(p + '/'))
+    && !NOT_PUBLISHED.some((p) => rel.split('/').join(sep).startsWith(p));
+  let outDir;
+  return {
+    name: 'smartmirror-static-files',
+    configResolved(config) { outDir = config.build.outDir; },
+    // Développement : servis directement depuis src/, avant les transformations de Vite.
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const rel = decodeURIComponent((req.url ?? '').split('?')[0]).replace(/^\/+/, '');
+        const file = join(ROOT, rel);
+        if (!isStatic(rel) || !file.startsWith(ROOT) || !existsSync(file) || !statSync(file).isFile()) return next();
+        res.setHeader('Content-Type', TYPES[extname(file)] ?? 'application/octet-stream');
+        if (rel === 'sw.mjs') res.setHeader('Cache-Control', 'no-cache');
+        createReadStream(file).pipe(res);
+      });
+    },
+    // Build : copiés dans dist/ à la même adresse.
+    closeBundle() {
+      for (const p of STATIC) {
+        const from = join(ROOT, p);
+        const to = join(outDir, p);
+        if (statSync(from).isFile()) copyFileSync(from, to);
+        else cpSync(from, to, { recursive: true, filter: (src) => !NOT_PUBLISHED.some((x) => src.startsWith(join(ROOT, x))) });
+      }
+    },
+  };
+}
+
 export default defineConfig(async ({ mode }) => {
   const https = mode === 'https' && hasLocalCert
     ? { cert: readFileSync(CERT), key: readFileSync(KEY) }
     : undefined;
-  let plugins = [];
+  const plugins = [staticFiles()];
   if (mode === 'https' && !hasLocalCert) {
     const { default: basicSsl } = await import('@vitejs/plugin-basic-ssl').catch(() => ({ default: null }));
-    if (basicSsl) plugins = [basicSsl({ name: 'smartmirror-ar' })];
+    if (basicSsl) plugins.push(basicSsl({ name: 'smartmirror-ar' }));
   }
   return {
+    root: ROOT,
+    publicDir: false, // plus de dossier public/ : voir staticFiles()
     plugins,
     server: { host: true, port: 5173, https },
     preview: { host: true, port: 4173, https },
     build: {
       target: 'es2022',
+      outDir: resolve('dist'),
+      emptyOutDir: true,
       rollupOptions: {
         input: {
-          main:     resolve('index.html'),
-          home:     resolve('src/pages/home.html'),
-          cart:     resolve('src/pages/cart.html'),
-          checkout: resolve('src/pages/checkout.html'),
-          merci:    resolve('src/pages/merci.html'),
-          info:     resolve('src/pages/info.html'),
+          main:     resolve(ROOT, 'index.html'),
+          home:     resolve(ROOT, 'pages/home.html'),
+          cart:     resolve(ROOT, 'pages/cart.html'),
+          checkout: resolve(ROOT, 'pages/checkout.html'),
+          merci:    resolve(ROOT, 'pages/merci.html'),
+          info:     resolve(ROOT, 'pages/info.html'),
         },
       },
     },

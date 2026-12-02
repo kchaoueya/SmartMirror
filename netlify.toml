@@ -3,30 +3,58 @@
   publish = "dist"
 
 [build.environment]
-  NODE_VERSION = "20"
+  NODE_VERSION = "26.13.1" # même version que la CI (.github/workflows/ci-cd.yml)
 
 # Évite les erreurs 404 sur les pages du multi-page app
 [[redirects]]
   from = "/home"
-  to   = "/src/pages/home.html"
+  to   = "/pages/home.html"
   status = 200
 
 [[redirects]]
   from = "/cart"
-  to   = "/src/pages/cart.html"
+  to   = "/pages/cart.html"
   status = 200
 
 [[redirects]]
   from = "/checkout"
-  to   = "/src/pages/checkout.html"
+  to   = "/pages/checkout.html"
   status = 200
 
 [[redirects]]
   from = "/merci"
-  to   = "/src/pages/merci.html"
+  to   = "/pages/merci.html"
   status = 200
 
 [[redirects]]
   from = "/info"
-  to   = "/src/pages/info.html"
+  to   = "/pages/info.html"
   status = 200
+
+# En-têtes HTTP (anciennement public/_headers).
+# Service Worker : jamais mis en cache par le navigateur, sinon une nouvelle version ne serait pas vue.
+[[headers]]
+  for = "/sw.mjs"
+  [headers.values]
+    Cache-Control = "no-cache"
+    Content-Type = "text/javascript"
+
+[[headers]]
+  for = "/*.mjs"
+  [headers.values]
+    Content-Type = "text/javascript"
+
+[[headers]]
+  for = "/*.wasm"
+  [headers.values]
+    Content-Type = "application/wasm"
+
+[[headers]]
+  for = "/manifest.webmanifest"
+  [headers.values]
+    Content-Type = "application/manifest+json"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Permissions-Policy = "camera=(self)"

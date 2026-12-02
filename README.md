@@ -3,14 +3,70 @@
 Application Web d'essayage virtuel de hauts : suivi corporel (MediaPipe), vision par ordinateur (OpenCV.js) et rendu WebGPU (Three.js).
 Projet académique — Sup'Com, 2026/2027. Équipe : Salma Ibn Cheikh, Tasnim Selmi, Eya Kchaoui. Encadrant : Mohamed Bacha Kaniche.
 
-## Lancer le projet
+## Faire marcher le projet
+
+**Prérequis** : [Node.js](https://nodejs.org/) 26.13.1 (version utilisée par la CI et Netlify), un navigateur compatible WebGPU (Chrome ou Edge récents) et une webcam.
 
 ```bash
-npm install
-npm run dev        # http://localhost:5173
+npm install        # une seule fois
+npm run dev        # puis ouvrir http://localhost:5173
 ```
 
-Il faut un navigateur compatible WebGPU (Chrome/Edge récents) et une webcam. `localhost` est un contexte sécurisé : la caméra fonctionne sans HTTPS.
+| Commande | Rôle |
+|---|---|
+| `npm run dev` | serveur de développement, rechargement automatique (http://localhost:5173) |
+| `npm test` | tests automatiques (Node, `src/scripts/tests/`) |
+| `npm run build` | construit le site final dans `dist/` (fichiers statiques) |
+| `npm run preview` | sert `dist/` (http://localhost:4173), pour tester la version construite et le mode hors ligne |
+| `npm run dev:https` | même chose que `dev`, en HTTPS, pour ouvrir l'application depuis un autre appareil |
+
+`localhost` est un contexte sécurisé : la caméra fonctionne sans HTTPS. Depuis un **autre appareil** du même réseau
+(téléphone, autre PC), il faut `npm run dev:https` puis ouvrir `https://<IP du PC>:5173` (accepter l'avertissement
+de certificat). OpenCV.js et MediaPipe sont fournis dans le dépôt : aucun téléchargement supplémentaire n'est nécessaire.
+
+### Utilisation
+
+1. **Boutique** : http://localhost:5173/pages/home.html — choisir un article puis « Essayer en AR ».
+2. **Miroir** (http://localhost:5173, ou `/#<id du vêtement>` depuis la boutique) : « Démarrer l'essayage », autoriser la caméra.
+3. **Se placer** : reculer à environ 1,5–2 m, de face, épaules et hanches visibles. Des consignes s'affichent
+   (« Reculez un peu », « Approchez-vous »…) ; une fois le cadrage bon, un compte à rebours 3-2-1 précède l'apparition du vêtement.
+4. Panneau de droite : changer de vêtement, de couleur, ajuster taille et position ; **Mode diagnostic** pour voir
+   le squelette détecté, les fréquences d'images et la calibration du vêtement.
+
+## Parcourir le projet
+
+```
+smartmirror-ar/
+├─ .github/workflows/ci-cd.yml    intégration continue : tests, build, déploiement Netlify
+├─ docs/                          cahier des charges, planning, formalisation du pipeline de vision
+├─ tools/                         scripts Python de préparation des photos de vêtements (hors site)
+├─ src/                           LE SITE (racine servie par Vite)
+│  ├─ index.html                  le miroir d'essayage
+│  ├─ styles.css                  styles du miroir
+│  ├─ sw.mjs                      Service Worker (fonctionnement hors ligne, PWA)
+│  ├─ manifest.webmanifest        manifeste PWA (nom, icônes)
+│  ├─ pages/                      boutique : home, info, cart, checkout, merci
+│  │  └─ tests/                   pages de mise au point (pose-test, skin-test, skeleton-editor)
+│  ├─ scripts/                    tout le JavaScript (.mjs)
+│  │  ├─ main.mjs                 chef d'orchestre : chargement, boucle image par image, startTryOn / stopTryOn
+│  │  ├─ state.mjs, contracts.mjs états de l'application ; formats de données échangés entre modules
+│  │  ├─ vision/                  caméra, MediaPipe, OpenCV.js : repères, suivi, filtres, homographie, manches, placement
+│  │  ├─ render/                  Three.js / WebGPU : rendu, maillage du vêtement, textures, WebXR
+│  │  ├─ ui/, metrics/            interface, diagnostic, PWA ; mesures de stabilité
+│  │  ├─ pages-tests/             scripts des pages de src/pages/tests/
+│  │  └─ tests/                   tests automatiques (npm test)
+│  └─ assets/
+│     ├─ icons/                   icônes de l'application
+│     ├─ garments/                vêtements : catalog.json, PNG détourés, vitonhd/, sources/ (originaux, non publiés)
+│     └─ lib/                     OpenCV.js et MediaPipe (modèle + WASM), servis en local pour le hors ligne
+├─ netlify.toml                   configuration Netlify (redirections, en-têtes HTTP)
+├─ vite.config.mjs                configuration de Vite (racine src/, pages, fichiers servis tels quels)
+└─ package.json                   dépendances et commandes npm
+```
+
+**Par où commencer la lecture** : [`src/scripts/main.mjs`](src/scripts/main.mjs), fonction `loop()`. Elle suit le
+trajet d'une image de la caméra jusqu'à l'écran et appelle les modules dans l'ordre ci-dessous.
+La formalisation mathématique (repères, filtres, homographie, skinning) est dans [`docs/vision_pipeline.md`](docs/vision_pipeline.md).
 
 ## Pipeline
 
@@ -23,16 +79,25 @@ Caméra ─► MediaPipe (repères) ─► OpenCV.js (flux optique, filtres, hom
 
 MediaPipe **détecte** les repères, OpenCV.js **calcule et suit**, Three.js/WebGPU **rend**, WebXR **compense l'inclinaison du device**.
 
-## Organisation du code
-
-| Dossier / fichier | Rôle | Propriétaire |
+| Étape | Module (`src/scripts/`) | Rôle |
 |---|---|---|
-| `src/contracts.mjs` | Formes de données échangées entre modules | les trois |
-| `src/vision/` | caméra, MediaPipe, OpenCV.js (`tracker`, `filters`, `geometry`, `skinning`, `placement`) | Salma |
-| `src/render/` | WebGPU, maillage du vêtement, textures, session WebXR inline | Tasnim |
-| `src/main.mjs`, `src/state.mjs`, `src/ui/`, `src/metrics/` | orchestration, états, interface, diagnostic, mesures | Eya |
-| `public/assets/garments/` | PNG des hauts et `catalog.json` | Tasnim (images), Eya (catalogue) |
-| `docs/` | planning, configuration de référence, recette | les trois |
+| Repères | `vision/pose.mjs`, `vision/tracker.mjs` | MediaPipe (~15 /s) ; flux optique OpenCV entre deux détections |
+| Coordonnées | `vision/coords.mjs` | vidéo brute → pixels de l'écran (recadrage, miroir) |
+| Lissage | `vision/filters.mjs` | Kalman / moyenne exponentielle |
+| Placement | `vision/geometry.mjs` | 4 coins sur le buste → homographie OpenCV |
+| Manches | `vision/skinning.mjs` | skinning 2D : les manches suivent les bras |
+| Affichage | `vision/placement.mjs` | « Placez-vous », compte à rebours, masquage si trop près |
+| Rendu | `render/` | maillage texturé WebGPU par-dessus la vidéo |
+
+## Organisation de l'équipe
+
+| Dossier / fichier | Propriétaire |
+|---|---|
+| `src/scripts/contracts.mjs` | les trois |
+| `src/scripts/vision/`, `src/pages/tests/`, `src/scripts/pages-tests/`, `tools/` | Salma |
+| `src/scripts/render/`, `src/pages/` (boutique), images de `src/assets/garments/` | Tasnim |
+| `src/scripts/main.mjs`, `state.mjs`, `ui/`, `metrics/`, `src/index.html`, `src/styles.css`, `src/sw.mjs` | Eya |
+| `docs/` | les trois |
 
 Planning détaillé : [`docs/PLANNING.md`](docs/PLANNING.md). Règles de contribution : [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
@@ -44,24 +109,20 @@ Le site est déployé sur **Netlify** via GitHub Actions ([`.github/workflows/ci
 - Chaque push sur une branche de feature déclenche uniquement les tests et le build (pas de déploiement)
 - Deux secrets GitHub requis : `NETLIFY_AUTH_TOKEN` et `NETLIFY_SITE_ID` (Settings → Secrets and variables → Actions)
 
-Pour ouvrir l'app depuis un **téléphone** sur le même réseau Wi-Fi (WebGPU, WebXR et caméra exigent HTTPS hors localhost) :
-
-```bash
-npm run dev:https     # https://<IP du PC>:5173
-```
-
 ## Versions fixées
 
 | Dépendance | Version |
 |---|---|
 | three | 0.187.0 |
 | @mediapipe/tasks-vision | 1.2.0 |
-| OpenCV.js | 4.14.0 (`src/vision/cv-loader.mjs`) |
+| OpenCV.js | 4.13.0 (copie locale `src/assets/lib/opencv.js`) |
 | vite | 8.3.5 |
+| Node.js (CI, Netlify) | 26.13.1 |
+| Système de la CI | Ubuntu 26.04 LTS (`runs-on: ubuntu-26.04`) |
 
 ## Crédits
 
-Une partie des vêtements du catalogue (`public/assets/garments/vitonhd/`) provient du jeu de données de recherche
+Une partie des vêtements du catalogue (`src/assets/garments/vitonhd/`) provient du jeu de données de recherche
 **VITON-HD**, utilisé ici dans un cadre **académique et non commercial** (projet SUP'COM 2026/2027) :
 
 > Seunghwan Choi, Sunghyun Park, Minsoo Lee, Jaegul Choo. *VITON-HD: High-Resolution Virtual Try-On via

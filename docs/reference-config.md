@@ -22,5 +22,5 @@ Valeurs proposées par l'équipe, en attente de validation par l'encadrant.
 |---|---|---|
 | Cadence de rendu minimale | 24 img/s | proposé, à valider |
 | Confiance minimale d'un repère | 0,5 (défaut MediaPipe) | proposé, à valider |
-| Délai avant masquage (perte) | 500 ms (`LOST_DELAY_MS`, `src/main.js`) | proposé, à valider |
+| Délai avant masquage (perte) | 500 ms (`LOST_DELAY_MS`, `src/scripts/main.mjs`) | proposé, à valider |
 | Tolérance de placement | à définir en S3 | — |
