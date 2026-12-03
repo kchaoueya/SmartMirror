@@ -72,7 +72,10 @@ export default defineConfig(async ({ mode }) => {
   const plugins = [staticFiles()];
   if (mode === 'https' && !hasLocalCert) {
     const { default: basicSsl } = await import('@vitejs/plugin-basic-ssl').catch(() => ({ default: null }));
-    if (basicSsl) plugins.push(basicSsl({ name: 'smartmirror-ar' }));
+    // Sans certificat ni plugin, Vite démarrerait en HTTP sans prévenir : https://… échouerait alors avec une
+    // erreur incompréhensible. On s'arrête avec la marche à suivre.
+    if (!basicSsl) throw new Error('HTTPS impossible : ni certs/dev-cert.pem (npm run cert) ni @vitejs/plugin-basic-ssl (npm install).');
+    plugins.push(basicSsl({ name: 'smartmirror-ar' }));
   }
   return {
     root: ROOT,

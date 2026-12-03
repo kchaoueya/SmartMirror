@@ -9,7 +9,8 @@
     "dev:https": "vite --mode https",
     "preview": "vite preview",
     "preview:https": "vite preview --mode https",
-    "test": "node --test src/scripts/tests/*.test.mjs"
+    "test": "node --test src/scripts/tests/*.test.mjs",
+    "cert": "node tools/make-cert.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "1.2.0",
