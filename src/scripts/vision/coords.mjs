@@ -11,7 +11,7 @@
  * Géométrie d'affichage de la vidéo. À recalculer quand la fenêtre change de taille
  * (le calcul est léger : on peut aussi le refaire à chaque image).
  * @param {HTMLVideoElement} video
- * @param {boolean} [mirror=true]  doit correspondre au CSS (styles.css : #stage video { transform: scaleX(-1) })
+ * @param {boolean} [mirror=true]  doit correspondre au CSS (styles/styles.css : #stage video { transform: scaleX(-1) })
  * @returns {{videoW:number, videoH:number, displayW:number, displayH:number, scale:number, offsetX:number, offsetY:number, mirror:boolean}|null}
  *          null tant que la vidéo n'a pas de dimensions
  */

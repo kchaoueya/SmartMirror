@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>SmartMirror — Mode AR (expérimental)</title>
+  <meta name="theme-color" content="#2C2420" />
+  <link rel="icon" href="/assets/icons/icon.svg" type="image/svg+xml" />
+  <style>
+    html, body { margin: 0; background: #FDFCFB; }
+    body { font: 15px/1.5 system-ui, sans-serif; color: #1C1917; }
+    #page { max-width: 640px; margin: 1.5rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.3rem; margin: 0 0 .5rem; }
+    .back { font-size: .85rem; color: #9C948C; text-decoration: none; }
+    button { padding: .7rem 1rem; margin: .25rem .25rem .25rem 0; font-size: 1rem; cursor: pointer; border: 1px solid #ccc; border-radius: 8px; background: #fff; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    #btn-ar { background: #2C2420; color: #fff; border-color: #2C2420; }
+    #status { padding: .6rem .8rem; background: #f5f2ee; border-radius: 8px; }
+    #status.bad { background: #fdeceb; color: #b3261e; }
+    .note { color: #6b645d; font-size: .9rem; }
+
+    /* Pendant la session AR, seul #ar-root est affiché par le navigateur (superposition de la page). */
+    #ar-hud { display: none; }
+    body.ar, body.ar #ar-root { background: transparent; }
+    body.ar #page { display: none; }
+    body.ar #ar-hud { display: block; }
+    #ar-dbg { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #hud { position: fixed; top: 0; left: 0; right: 0; margin: 0; padding: .45rem .7rem; background: rgba(0,0,0,.6); color: #fff; font: 12px/1.35 ui-monospace, monospace; pointer-events: none; white-space: pre-wrap; }
+    #thumb { position: fixed; right: 8px; top: 92px; width: 72px; border: 1px solid #fff; background: #000; pointer-events: none; }
+    #controls { position: fixed; left: 0; right: 0; bottom: 0; padding: .5rem; background: rgba(0,0,0,.6); text-align: center; }
+    #controls button { font-size: .85rem; padding: .5rem .65rem; }
+    #garments { margin-bottom: .3rem; }
+  </style>
+</head>
+<body>
+<div id="ar-root">
+  <section id="page">
+    <a class="back" href="/">← Retour à l'essayage</a>
+    <h1>Mode AR (expérimental)</h1>
+    <p class="note">Essayage sur <b>une autre personne</b>, filmée par la <b>caméra arrière</b> du téléphone, avec l'API WebXR (<code>immersive-ar</code>). Disponible seulement sur Chrome Android compatible ARCore.</p>
+    <p id="status">Vérification de l'appareil…</p>
+    <p><button id="btn-ar" disabled>Lancer le mode AR</button></p>
+    <p class="note">Une vignette (en haut à droite en AR) montre l'image envoyée à la détection. Si elle est à l'envers, utilisez « Image caméra ». Si le vêtement glisse dans le mauvais sens quand vous bougez le téléphone, changez « Recalage gyro ». « Marque au sol » : visez le sol avec le viseur blanc (au centre), appuyez : une pastille verte reste fixe dans la pièce et indique sa distance au téléphone (placez la personne dessus, à 2–3 m).</p>
+  </section>
+
+  <section id="ar-hud">
+    <canvas id="ar-dbg"></canvas>
+    <pre id="hud">démarrage…</pre>
+    <canvas id="thumb"></canvas>
+    <div id="controls">
+      <div id="garments"></div>
+      <button id="b-flip">Image caméra</button>
+      <button id="b-comp">Recalage gyro</button>
+      <button id="b-dbg">Repères</button>
+      <button id="b-anchor">Marque au sol</button>
+      <button id="b-quit">Quitter l'AR</button>
+    </div>
+  </section>
+</div>
+<script type="module" src="/scripts/ar/ar-mode.mjs"></script>
+</body>
+</html>

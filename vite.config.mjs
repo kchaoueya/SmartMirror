@@ -92,6 +92,7 @@ export default defineConfig(async ({ mode }) => {
           checkout: resolve(ROOT, 'pages/checkout.html'),
           merci:    resolve(ROOT, 'pages/merci.html'),
           info:     resolve(ROOT, 'pages/info.html'),
+          ar:       resolve(ROOT, 'pages/ar.html'),
         },
       },
     },
