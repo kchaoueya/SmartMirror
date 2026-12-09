@@ -42,7 +42,7 @@ smartmirror-ar/
 ├─ tools/                         scripts Python de préparation des photos de vêtements (hors site)
 ├─ src/                           LE SITE (racine servie par Vite)
 │  ├─ index.html                  le miroir d'essayage
-│  ├─ styles.css                  styles du miroir
+│  ├─ styles/styles.css           styles du miroir
 │  ├─ sw.mjs                      Service Worker (fonctionnement hors ligne, PWA)
 │  ├─ manifest.webmanifest        manifeste PWA (nom, icônes)
 │  ├─ pages/                      boutique : home, info, cart, checkout, merci
@@ -96,7 +96,7 @@ MediaPipe **détecte** les repères, OpenCV.js **calcule et suit**, Three.js/Web
 | `src/scripts/contracts.mjs` | les trois |
 | `src/scripts/vision/`, `src/pages/tests/`, `src/scripts/pages-tests/`, `tools/` | Salma |
 | `src/scripts/render/`, `src/pages/` (boutique), images de `src/assets/garments/` | Tasnim |
-| `src/scripts/main.mjs`, `state.mjs`, `ui/`, `metrics/`, `src/index.html`, `src/styles.css`, `src/sw.mjs` | Eya |
+| `src/scripts/main.mjs`, `state.mjs`, `ui/`, `metrics/`, `src/index.html`, `src/styles/styles.css`, `src/sw.mjs` | Eya |
 | `docs/` | les trois |
 
 Planning détaillé : [`docs/PLANNING.md`](docs/PLANNING.md). Règles de contribution : [`CONTRIBUTING.md`](CONTRIBUTING.md).

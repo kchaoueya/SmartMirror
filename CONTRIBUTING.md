@@ -19,7 +19,7 @@ Chaque personne possède ses fichiers. Elle peut donc avancer sans bloquer les a
 |---|---|
 | Salma | `src/scripts/vision/*`, `src/pages/tests/*`, `src/scripts/pages-tests/*`, `tools/*` |
 | Tasnim | `src/scripts/render/*`, `src/pages/*` (boutique), `src/assets/*` |
-| Eya | `src/scripts/main.mjs`, `src/scripts/state.mjs`, `src/scripts/ui/*`, `src/scripts/metrics/*`, `src/index.html`, `src/styles.css`, `src/sw.mjs`, `docs/*` |
+| Eya | `src/scripts/main.mjs`, `src/scripts/state.mjs`, `src/scripts/ui/*`, `src/scripts/metrics/*`, `src/index.html`, `src/styles/styles.css`, `src/sw.mjs`, `docs/*` |
 
 `src/scripts/contracts.mjs` définit les données échangées entre modules. On ne le modifie **qu'avec l'accord des trois**.
 
