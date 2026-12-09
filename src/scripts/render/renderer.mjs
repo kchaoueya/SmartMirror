@@ -85,12 +85,20 @@ export async function createRenderer(canvas) {
     try {
       // Session inline native — WebXR Device API, sans passer par Three.js XR
       // (Chrome ne supporte pas encore 'webgpu' comme feature XR).
-      const session = await navigator.xr.requestSession('inline');
+      // 'local' est demandé en option : sans lui, une session inline n'a pas de suivi d'orientation.
+      const session = await navigator.xr.requestSession('inline', { optionalFeatures: ['local'] });
       activeSession = session;
 
-      // 'viewer' : espace de référence ancré sur la position initiale du device.
-      // Tout tilt ultérieur se mesure par rapport à ce point de départ.
-      const referenceSpace = await session.requestReferenceSpace('viewer');
+      // 'local' : espace fixe, ancré là où était le device à l'ouverture de la session.
+      // ('viewer' ne convient pas : il est attaché au device lui-même, la pose y est toujours l'identité.)
+      let referenceSpace;
+      try {
+        referenceSpace = await session.requestReferenceSpace('local');
+      } catch {
+        console.warn("[XR] Espace 'local' refusé : pas de suivi d'orientation, rendu sans WebXR");
+        await endXRSession();
+        return false;
+      }
 
       const xrLoop = (time, frame) => {
         session.requestAnimationFrame(xrLoop);
