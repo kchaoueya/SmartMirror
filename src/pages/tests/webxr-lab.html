@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Labo WebXR — SmartMirror AR</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; }
+    main { max-width: 60rem; margin: auto; padding: 1rem; }
+    h1 { font-size: 1.4rem; }
+    #support { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
+    .ok { color: #4ade80; } .ko { color: #f87171; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; }
+    button { font: inherit; padding: .5rem .9rem; border-radius: .4rem; border: 0; background: #2d6be4; color: #fff; }
+    button:disabled { opacity: .4; }
+    #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: .8rem; }
+    .card { background: #1c1c1c; border-radius: .5rem; padding: .8rem; border-left: 4px solid #888; }
+    .card header { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
+    .card h3 { margin: 0; font-size: 1rem; }
+    .card p { margin: .4rem 0; font-size: .85rem; }
+    .card .meta { color: #aaa; font-size: .75rem; }
+    .badge { font-size: .7rem; padding: .1rem .4rem; border-radius: 1rem; background: #333; white-space: nowrap; }
+    .v-oui { border-color: #22c55e; } .v-oui .badge { background: #166534; }
+    .v-possible { border-color: #eab308; } .v-possible .badge { background: #854d0e; }
+    .v-non { border-color: #ef4444; } .v-non .badge { background: #7f1d1d; }
+    details { margin: 1rem 0; }
+    #marker { width: 12rem; height: 12rem; background: #fff; image-rendering: pixelated; }
+    #log { font: .75rem ui-monospace, monospace; max-height: 16rem; overflow: auto; background: #000; padding: .5rem; }
+    #log .error { color: #f87171; }
+    #report { width: 100%; height: 12rem; }
+    /* Overlay affiché par-dessus la vue AR (dom-overlay). Ne capte les touchers que sur ses boutons. */
+    #overlay { position: fixed; inset: 0; pointer-events: none; color: #fff; text-shadow: 0 1px 3px #000; }
+    #overlay[hidden] { display: none; }
+    #overlay .bar { display: flex; flex-wrap: wrap; gap: .5rem; padding: .8rem; align-items: center; background: #0008; }
+    #overlay button { pointer-events: auto; }
+    #xr-info { flex: 1 1 100%; font-size: .9rem; }
+    #xr-exit { background: #dc2626; }
+    #depth { position: absolute; bottom: 1rem; left: 1rem; width: 30vw; image-rendering: pixelated; border: 1px solid #fff8; }
+  </style>
+</head>
+<body>
+  <!-- Page de test de Salma : fonctionnalités de la WebXR Device API, une par une, sans le reste de l'application.
+       Aucune image de personne : le motif d'image-tracking est généré par le code. -->
+  <main>
+    <h1>Labo WebXR — fonctionnalités de la WebXR Device API</h1>
+    <p>À ouvrir sur le téléphone Android (Chrome + « Services Google Play pour la RA ») en <b>HTTPS</b>.
+      Les tests utilisent la <b>caméra arrière</b> (session <code>immersive-ar</code>).</p>
+    <ul id="support"></ul>
+    <div class="actions">
+      <button id="check-all" data-xr>Vérifier toutes les fonctionnalités</button>
+      <button id="copy">Copier le rapport</button>
+    </div>
+    <details>
+      <summary>Motif pour « image-tracking » (à afficher sur un autre écran ou à imprimer)</summary>
+      <p><canvas id="marker"></canvas></p>
+      <label>Largeur réelle du motif affiché : <input id="marker-cm" type="number" min="1" value="15" style="width:4rem" /> cm</label>
+    </details>
+    <section id="cards"></section>
+    <h2>Journal</h2>
+    <div id="log"></div>
+    <textarea id="report" hidden readonly></textarea>
+  </main>
+
+  <div id="overlay" hidden>
+    <div class="bar">
+      <div id="xr-info"></div>
+      <span id="xr-buttons"></span>
+      <button id="xr-exit">Quitter</button>
+    </div>
+    <canvas id="depth" hidden></canvas>
+  </div>
+
+  <script type="module" src="/scripts/pages-tests/webxr/lab.mjs"></script>
+</body>
+</html>

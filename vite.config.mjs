@@ -93,6 +93,7 @@ export default defineConfig(async ({ mode }) => {
           merci:    resolve(ROOT, 'pages/merci.html'),
           info:     resolve(ROOT, 'pages/info.html'),
           ar:       resolve(ROOT, 'pages/ar.html'),
+          webxrLab: resolve(ROOT, 'pages/tests/webxr-lab.html'), // labo WebXR de Salma (à tester sur téléphone en HTTPS)
         },
       },
     },
