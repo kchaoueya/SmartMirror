@@ -106,6 +106,9 @@ let lostSince = 0;
 // Compensation de tilt WebXR (mobile) : inclinaison du device en radians, mise à jour par la boucle XR.
 // Séparé de store.adjust (réglages manuels utilisateur) pour ne pas les mélanger.
 const xrTilt = { roll: 0, pitch: 0 };
+// Inclinaison au moment de la dernière mesure des repères (MediaPipe ou flux optique). Les repères
+// suivent déjà l'image : seul le mouvement du device DEPUIS cette mesure reste à compenser.
+const xrTiltAtMeasure = { roll: 0, pitch: 0 };
 const XR_TILT_SCALE = 0.15; // fraction de largeur d'épaules par radian (~naturel jusqu'à 30°)
 
 /** Repart de zéro : plus de repères, ni de suivi, ni d'historique de filtre. */
@@ -226,6 +229,7 @@ function stop() {
   placement.reset();
   showPlacement(null);
   xrTilt.roll = xrTilt.pitch = 0;
+  xrTiltAtMeasure.roll = xrTiltAtMeasure.pitch = 0;
   ctx.gfx?.endXRSession();
   setState(AppState.STOPPED);
 }
@@ -254,6 +258,8 @@ function loop(now) {
   const frame = raw && raw !== lastRaw ? computeFrame(video, true) : null; // true = miroir, comme le CSS
   if (frame) {
     lastRaw = raw;
+    xrTiltAtMeasure.roll = xrTilt.roll;
+    xrTiltAtMeasure.pitch = xrTilt.pitch;
     let torso = torsoToDisplay(raw, frame);
     // Le vêtement n'est placé que si les repères utilisés sont fiables ET visibles à l'écran (F02, F08).
     // En mode « épaules seules », les hanches sont justement souvent hors champ : seules les épaules comptent.
@@ -301,11 +307,12 @@ function loop(now) {
   let warp = null;
   if (valid && ctx.cv) {
     const fit = store.fit ?? { ks: 1.35, kh: 1.25, dc: 0.12, db: 0.1 };
-    // Offset XR (tilt mobile) ajouté aux réglages manuels utilisateur sans les écraser.
+    // Offset XR (tilt mobile) ajouté aux réglages manuels utilisateur sans les écraser :
+    // seulement la variation depuis la dernière mesure, sinon un téléphone tenu incliné décalerait le vêtement en permanence.
     const adjustWithXR = {
       scale: store.adjust.scale,
-      dx: store.adjust.dx + xrTilt.roll  * XR_TILT_SCALE,
-      dy: store.adjust.dy + xrTilt.pitch * XR_TILT_SCALE,
+      dx: store.adjust.dx + (xrTilt.roll - xrTiltAtMeasure.roll) * XR_TILT_SCALE,
+      dy: store.adjust.dy + (xrTilt.pitch - xrTiltAtMeasure.pitch) * XR_TILT_SCALE,
     };
     corners = destinationCorners(store.landmarks, fit, adjustWithXR, bodyFilter.value);
     const [texW, texH] = shown?.size ?? [1024, 1024];

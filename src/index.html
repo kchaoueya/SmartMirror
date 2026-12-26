@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/styles/styles.css" />
 </head>
 <body>
   <!-- Propriétaire : Eya (structure de l'interface) -->
@@ -26,6 +26,11 @@
     <section id="intro" class="panel">
       <p>Placez-vous de face, à environ 1,5–2 m, épaules et hanches visibles, avec un bon éclairage.</p>
       <button id="btn-start" disabled>Démarrer l'essayage</button>
+      <!-- Mode AR expérimental (WebXR immersive-ar) : le lien n'apparaît que si l'appareil le supporte. -->
+      <a id="btn-ar" href="/pages/ar.html" hidden>Mode AR (Android, expérimental)</a>
+      <script type="module">
+        navigator.xr?.isSessionSupported?.('immersive-ar').then((ok) => { if (ok) document.getElementById('btn-ar').hidden = false; }).catch(() => {});
+      </script>
     </section>
 
     <section id="stage" hidden>
