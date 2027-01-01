@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  destinationCorners, computeTransform, disposeTransform, estimateHips, torsoRatio, torsoAxes, DEFAULT_TORSO_RATIO,
+  destinationCorners, computeTransform, disposeTransform, estimateHips, torsoRatio, torsoAxes, DEFAULT_TORSO_RATIO, DEFAULT_EASE,
 } from '../vision/geometry.mjs';
 
 const close = (a, b, eps, msg) => assert.ok(Math.abs(a - b) <= eps, `${msg ?? ''} ${a} ≠ ${b} (±${eps})`);
@@ -14,9 +14,9 @@ const closePt = (p, q, eps = 1e-6, msg = '') => { close(p.x, q.x, eps, `${msg} x
 
 const FIT = { ks: 1.35, kh: 1.25, dc: 0.12, db: 0.1 };
 const NEUTRAL = { scale: 1, dx: 0, dy: 0 };
-// Buste droit : épaules à y=100 (largeur 100), hanches à y=250.
+// Buste droit : épaules à y=100 (largeur 100), hanches à y=250, écart des hanches habituel (HIP_SPACING = 0,6).
 const upright = {
-  sl: { x: 100, y: 100 }, sr: { x: 200, y: 100 }, hl: { x: 110, y: 250 }, hr: { x: 190, y: 250 },
+  sl: { x: 100, y: 100 }, sr: { x: 200, y: 100 }, hl: { x: 120, y: 250 }, hr: { x: 180, y: 250 },
   confidence: { sl: 1, sr: 1, hl: 1, hr: 1 }, source: 'detection', timestamp: 0,
 };
 
@@ -54,6 +54,27 @@ test('inclinaison : les coins tournent avec le buste', () => {
   closePt(tilted[1], expected.sr, 1e-6, 'haut-droit');
   closePt(tilted[2], expected.hr, 1e-6, 'bas-droit');
   closePt(tilted[3], expected.hl, 1e-6, 'bas-gauche');
+});
+
+test('sur mesure : le bas du vêtement = largeur du corps mesurée × aisance, borné autour de la coupe', () => {
+  const bottomW = (body, fit = FIT) => { const c = destinationCorners(upright, fit, NEUTRAL, body); return c[2].x - c[3].x; };
+  close(bottomW(null), 125, 1e-9, 'sans mesure : coupe du catalogue (100 · kh)');
+  close(bottomW(1.25 / DEFAULT_EASE), 125, 1e-9, 'corps × aisance = coupe : inchangé');
+  close(bottomW(1.3), 130 * DEFAULT_EASE, 1e-9, 'corps large → bas plus large');
+  close(bottomW(1.0), 100 * DEFAULT_EASE, 1e-9, 'corps fin → bas plus étroit');
+  close(bottomW(3), 125 * 1.25, 1e-9, 'mesure aberrante : élargissement borné');
+  close(bottomW(0.3), 125 * 0.85, 1e-9, 'mesure aberrante : rétrécissement borné');
+  close(bottomW(1.0, { ...FIT, ease: 1.2 }), 120, 1e-9, 'aisance propre au vêtement (fit.ease)');
+  // Le haut (épaules) ne change pas.
+  const [tl, tr] = destinationCorners(upright, FIT, NEUTRAL, 1.3);
+  closePt(tl, { x: 82.5, y: 82 }); closePt(tr, { x: 217.5, y: 82 });
+});
+
+test('sur mesure : le bas se centre sur le bassin (borné à ±0,25 largeur d’épaules)', () => {
+  const shifted = (dx) => ({ ...upright, hl: { x: 120 + dx, y: 250 }, hr: { x: 180 + dx, y: 250 } });
+  const midBottom = (lm) => { const c = destinationCorners(lm, FIT, NEUTRAL); return (c[2].x + c[3].x) / 2; };
+  close(midBottom(shifted(12)), 162, 1e-9);
+  close(midBottom(shifted(-60)), 125, 1e-9, 'borné');
 });
 
 test('épaules confondues : pas de NaN', () => {
@@ -133,4 +154,42 @@ test('computeTransform avec ancres : ce sont les ancres (et non les coins de l\'
   const t2 = computeTransform(cv, corners, 800, 1000);
   closePt({ x: t2.vertices[0], y: t2.vertices[1] }, corners[0], 1e-2, 'coin haut-gauche');
   disposeTransform();
+});
+
+// ─── Contour du corps (profileWarp + warpPoint) ─────────────────────────────
+import { profileWarp, PROFILE_FADE } from '../vision/geometry.mjs';
+import { warpPoint } from '../vision/skinning.mjs';
+
+test('contour : la taille fine resserre les flancs, épaules et col intacts', () => {
+  const rows = [0.4, 0.55, 0.7, 0.85, 1, 1.1];
+  const corners = destinationCorners(upright, FIT, NEUTRAL);
+  // Corps : 100 px à la taille, 125/1,1 aux hanches (le bas du trapèze lui correspond déjà).
+  const profile = [1.0, 1.0, 1.0, 1.05, 1.25 / DEFAULT_EASE, 1.25 / DEFAULT_EASE];
+  const wp = profileWarp(upright, corners, rows, profile, FIT);
+  const out = [0, 0];
+  // Taille (f = 0,55 → y = 182,5) : flanc droit du trapèze ≈ 150 + 64,9 → corps × aisance = 55.
+  const yWaist = 100 + 0.55 * 150;
+  const tWaist = (yWaist - 82) / (265 - 82);
+  const halfWaist = 67.5 + (62.5 - 67.5) * tWaist;
+  warpPoint(wp, 150 + halfWaist, yWaist, out);
+  close(out[0], 150 + 55, 1e-6, 'flanc à la taille');
+  close(out[1], yWaist, 1e-9, 'pas de déplacement vertical');
+  // Au-dessus de PROFILE_FADE (épaules, col) : inchangé.
+  warpPoint(wp, 217.5, 100 + PROFILE_FADE * 150 - 1, out);
+  close(out[0], 217.5, 1e-9);
+  // Hanches : le trapèze correspond déjà au corps × aisance → inchangé.
+  warpPoint(wp, 150 + 63, 250, out);
+  close(out[0], 213, 0.5);
+  // Milieu du buste : jamais déplacé.
+  warpPoint(wp, 150, yWaist, out);
+  close(out[0], 150, 1e-9);
+});
+
+test('contour : hauteurs inconnues interpolées, aucune mesure → pas de déformation', () => {
+  const rows = [0.4, 0.55, 0.7, 0.85, 1, 1.1];
+  const corners = destinationCorners(upright, FIT, NEUTRAL);
+  assert.equal(profileWarp(upright, corners, rows, rows.map(() => null), FIT), null);
+  const wp = profileWarp(upright, corners, rows, [null, 1.0, null, null, null, null], FIT);
+  assert.ok(wp.scale.every((s) => Number.isFinite(s) && s >= 0.8 && s <= 1.15));
+  assert.equal(wp.scale[0], wp.scale[1], 'au-dessus : valeur voisine');
 });

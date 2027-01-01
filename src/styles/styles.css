@@ -185,7 +185,35 @@ aside h2:first-child { margin-top: 0; }
 }
 
 /* ── Color swatches ──────────────────────────────────────────── */
-#colors { display: flex; flex-wrap: wrap; gap: .35rem; }
+#colors { display: flex; flex-wrap: wrap; gap: .5rem; }
+#colors[hidden], #colors-title[hidden] { display: none; }
+
+/* Pastille : 2,25 rem (36 px) pour viser facilement au doigt. Choix = anneau + coche (pas seulement la couleur). */
+.swatch {
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, .18);
+  display: grid;
+  place-items: center;
+  font-size: 1rem;
+  line-height: 1;
+}
+.swatch:hover { transform: scale(1.06); }
+.swatch-original,
+.swatch-original:hover {
+  background-color: var(--bg);
+  background-size: cover;
+  background-position: center;
+}
+.swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--dark); }
+.swatch[aria-checked="true"]::after { content: '✓'; font-weight: 600; }
+.swatch-original[aria-checked="true"]::after {
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 0 1px #000;
+}
+.swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 
 /* ── Range sliders ───────────────────────────────────────────── */
 label {

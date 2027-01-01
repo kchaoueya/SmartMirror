@@ -4,6 +4,9 @@ import { GRID } from '../contracts.mjs';
 // Grille par défaut : PlaneGeometry ordonne ses sommets ligne par ligne, gauche→droite, haut→bas — même
 // convention que geometry.js. setGeometry() la remplace par le maillage en pièces du skinning (Salma).
 
+/** Réglage de départ du curseur « Volume » : l'ombrage est alors exactement celui calculé par le skinning. */
+const DEFAULT_VOLUME = 0.3;
+
 /**
  * Base de l'ombrage « volume » : 0 au centre du buste, 1 sur les bords (le tissu tourne et s'éloigne de la lumière,
  * comme sur un cylindre). Calculée une fois par vêtement à partir des coordonnées de texture.
@@ -34,9 +37,11 @@ export class GarmentMesh {
   constructor(THREE, scene) {
     this.THREE = THREE;
     this.scene = scene;
-    this._texture = null; // référence gardée pour libérer la mémoire GPU au changement de haut
-    this._volume = 0.3;   // force de l'ombrage 2.5D (0 = image plate, 1 = très marqué)
-    this._base = null;    // volumeBase() du maillage courant
+    // Texture affichée. Elle appartient à TextureCache (textures.mjs), qui la libère : le maillage ne la
+    // libère jamais, sinon une couleur gardée en cache serait détruite au premier changement de couleur.
+    this._texture = null;
+    this._volume = DEFAULT_VOLUME; // force de l'ombrage 2.5D (0 = image plate, 1 = très marqué)
+    this._dark = null;             // assombrissement de chaque sommet au réglage par défaut
 
     // Géométrie subdivisée : chaque quad est découpé en 2 triangles → la texture se déforme correctement sous perspective.
     const geo = new THREE.PlaneGeometry(1, 1, GRID.cols, GRID.rows);
@@ -56,8 +61,9 @@ export class GarmentMesh {
    * @param {Float32Array} uv  coordonnées de texture 0..1 (v vers le haut), 2 par sommet
    * @param {Uint32Array} index  triangles (3 indices chacun)
    * @param {Uint8Array} [layer]  0 = buste, 1 = manche, 1 par sommet
+   * @param {Float32Array} [shade]  ombrage de volume 0..1 par sommet (skinning.shadeVertices), multiplié à la texture
    */
-  setGeometry(uv, index, layer) {
+  setGeometry(uv, index, layer, shade) {
     const { THREE } = this;
     const count = uv.length / 2;
     const position = new Float32Array(count * 3);
@@ -66,9 +72,10 @@ export class GarmentMesh {
     geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(new THREE.BufferAttribute(index, 1));
-    // Couleur par sommet = ombrage de volume (multipliée par la texture). Ajoutée ici seulement : la grille
-    // par défaut n'a pas cet attribut et ne doit pas l'utiliser.
-    this._base = volumeBase(uv, layer);
+    // Couleur par sommet = ombrage de volume (multipliée par la texture) : celui du squelette (Salma) s'il est
+    // fourni, sinon volumeBase. Le curseur « Volume » en règle la force. Ajoutée ici seulement : la grille par
+    // défaut n'a pas cet attribut et ne doit pas l'utiliser.
+    this._dark = shade ? shade.map((s) => 1 - s) : volumeBase(uv, layer).map((b) => b * 0.45 * DEFAULT_VOLUME);
     geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3));
     this.mesh.geometry.dispose();
     this.mesh.geometry = geo;
@@ -81,12 +88,20 @@ export class GarmentMesh {
   setVolume(v) {
     this._volume = Math.max(0, Math.min(1, v));
     const color = this.mesh.geometry.attributes.color;
-    if (!color || !this._base) return;
-    for (let i = 0; i < this._base.length; i++) {
-      const shade = 1 - this._volume * 0.45 * this._base[i];   // au plus −45 % sur le bord, à volume = 1
+    if (!color || !this._dark) return;
+    for (let i = 0; i < this._dark.length; i++) {
+      const shade = Math.max(0.4, 1 - this._dark[i] * (this._volume / DEFAULT_VOLUME));
       color.setXYZ(i, shade, shade, shade);
     }
     color.needsUpdate = true;
+  }
+
+  /**
+   * Éclairage de la pièce (textures.sceneTint) : multiplie la couleur du vêtement, en sRGB 0..~1,1.
+   * @param {number[]} rgb
+   */
+  setTint(rgb) {
+    this.mesh.material.color.setRGB(rgb[0], rgb[1], rgb[2], this.THREE.SRGBColorSpace);
   }
 
   /** @param {Float32Array} vertices  [x0,y0, x1,y1, ...] pixels écran, dans l'ordre des sommets de la géométrie */
@@ -104,17 +119,17 @@ export class GarmentMesh {
     this.mesh.visible = visible;
   }
 
-  /** @param {THREE.Texture} texture  texture chargée par loadGarmentTexture() */
+  /** @param {THREE.Texture} texture  texture de loadGarmentTexture() ou variantTexture(), libérée par son propriétaire */
   setTexture(texture) {
     if (texture === this._texture) return; // même texture : rien à faire
-    if (this._texture) this._texture.dispose(); // libère la mémoire GPU de l'ancienne
     this._texture = texture;
     this.mesh.material.map = texture;
     this.mesh.material.needsUpdate = true;
   }
 
+  /** Libère le maillage et son matériau ; la texture reste à la charge de son propriétaire (TextureCache). */
   dispose() {
-    if (this._texture) this._texture.dispose();
+    this._texture = null;
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
     this.scene.remove(this.mesh);

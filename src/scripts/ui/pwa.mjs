@@ -12,6 +12,16 @@ export function registerServiceWorker() {
   }
   if (!import.meta.env.PROD) {
     console.info('[PWA] Service Worker désactivé en développement.');
+    // Un Service Worker installé AVANT (npm run preview, ancienne version) contrôle encore cette adresse et
+    // sert d'anciens fichiers depuis son cache : mélange de vieux et de nouveaux modules, l'application ne
+    // démarre plus. En développement, on le désinstalle et on vide ses caches.
+    navigator.serviceWorker.getRegistrations().then(async (regs) => {
+      if (!regs.length) return;
+      await Promise.all(regs.map((r) => r.unregister()));
+      const names = await caches.keys();
+      await Promise.all(names.filter((n) => n.startsWith('smartmirror-')).map((n) => caches.delete(n)));
+      console.warn('[PWA] Ancien Service Worker supprimé : rechargez la page pour utiliser les fichiers à jour.');
+    }).catch(() => {});
     return;
   }
   // Après le chargement de la page, pour ne pas ralentir le démarrage.

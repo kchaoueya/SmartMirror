@@ -5,8 +5,8 @@
 
 // Changer ce numéro à chaque modification de sw.mjs ou du catalogue : l'ancien cache sera supprimé.
 // v5 : réorganisation du projet (icônes sous /assets/icons, manifest.webmanifest).
-// v6 : MoveNet remplace MediaPipe.
-const CACHE_VERSION = 'v6';
+// v7 : couleurs des hauts dans le catalogue (F06) et MoveNet à la place de MediaPipe.
+const CACHE_VERSION = 'v7';
 const CACHE_NAME = `smartmirror-${CACHE_VERSION}`;
 
 // « Coquille » de l'application : fichiers indispensables, téléchargés dès l'installation.

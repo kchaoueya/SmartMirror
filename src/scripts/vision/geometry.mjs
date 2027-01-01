@@ -6,6 +6,24 @@ import { GRID } from '../contracts.mjs';
 export const DEFAULT_TORSO_RATIO = 1.3;
 
 /**
+ * Écart des repères (articulations) de hanches / largeur des épaules, pour placer des hanches ESTIMÉES
+ * (mode « épaules seules ») et les hanches du squelette au repos (skinning.js). N'influe pas sur la
+ * largeur du vêtement : celle-ci vient de la silhouette mesurée (silhouette.js).
+ */
+export const HIP_SPACING = 0.6;
+/**
+ * Aisance par défaut : largeur du bas du vêtement / largeur du corps aux hanches. Un haut n'est pas une
+ * seconde peau : +10 %. Réglable par vêtement (champ fit.ease du catalogue : 1,05 près du corps, 1,2 ample).
+ */
+export const DEFAULT_EASE = 1.1;
+// Le bas suit la silhouette dans ces limites autour de la coupe du catalogue (kh) : on adapte la taille
+// sans dénaturer la coupe, et une mesure aberrante (personne de profil, vêtement très ample) ne déforme pas.
+const HIP_FACTOR_MIN = 0.85;
+const HIP_FACTOR_MAX = 1.25;
+// Décalage latéral maximal du bas (en largeurs d'épaules) : bassin décalé, déhanché.
+const HIP_SHIFT_MAX = 0.25;
+
+/**
  * Repère local du buste, aligné sur la ligne des épaules.
  * u : vecteur unitaire épaule gauche → épaule droite (à l'écran) ; n : perpendiculaire, vers le bas.
  * Si la personne penche, u et n tournent avec elle : le vêtement suit l'inclinaison.
@@ -47,7 +65,7 @@ export function torsoRatio(lm) {
 export function estimateHips(lm, ratio = DEFAULT_TORSO_RATIO) {
   const { u, n, w } = torsoAxes(lm);
   const h = ratio * w;
-  const inset = 0.1 * w; // hanches un peu plus étroites que les épaules (affichage diagnostic seulement)
+  const inset = ((1 - HIP_SPACING) / 2) * w; // écart des articulations de hanches habituel
   return {
     ...lm,
     hl: { x: lm.sl.x + h * n.x + inset * u.x, y: lm.sl.y + h * n.y + inset * u.y },
@@ -60,19 +78,30 @@ export function estimateHips(lm, ratio = DEFAULT_TORSO_RATIO) {
  * Repère aligné sur les épaules (torsoAxes) : S milieu des épaules, w largeur des épaules,
  * h hauteur du buste projetée sur la perpendiculaire. Épaules élargies de ks, bas de kh,
  * haut remonté de dc·h, bas descendu de db·h ; puis réglages manuels (scale, dx·w, dy·h) (F07).
- * Personne droite : u = (1, 0), n = (0, 1) → même rectangle qu'en S3.
+ * Sur mesure : avec la largeur du corps mesurée sur la silhouette (bodyWidth), le bas vaut
+ * corps × aisance (fit.ease), borné autour de la coupe du catalogue ; le bas se centre aussi sur le milieu
+ * des hanches (bassin décalé). Sans mesure : la coupe du catalogue (kh), comme avant.
+ * Personne droite, sans mesure : u = (1, 0), n = (0, 1) → même rectangle qu'en S3.
  * @param {import('../contracts.mjs').TorsoLandmarks} lm
  * @param {import('../contracts.mjs').GarmentFit} fit
  * @param {import('../contracts.mjs').ManualAdjust} adjust
+ * @param {number|null} [bodyWidth]  largeur du corps aux hanches / largeur des épaules (silhouette.js), lissée
  * @returns {import('../contracts.mjs').Point2D[]} [haut-gauche, haut-droit, bas-droit, bas-gauche]
  */
-export function destinationCorners(lm, fit, adjust) {
+export function destinationCorners(lm, fit, adjust, bodyWidth = null) {
   const { u, n, w, S } = torsoAxes(lm);
   const H = { x: (lm.hl.x + lm.hr.x) / 2, y: (lm.hl.y + lm.hr.y) / 2 };
   const h = Math.abs((H.x - S.x) * n.x + (H.y - S.y) * n.y);
 
+  // Largeur : corps mesuré × aisance, rapportée à la coupe du catalogue (kh, en largeurs d'épaules).
+  const hipFactor = bodyWidth > 0
+    ? clamp((bodyWidth * (fit.ease ?? DEFAULT_EASE)) / fit.kh, HIP_FACTOR_MIN, HIP_FACTOR_MAX)
+    : 1;
+  // Décalage latéral du bassin, mesuré le long de la ligne des épaules.
+  const hipShift = clamp((H.x - S.x) * u.x + (H.y - S.y) * u.y, -HIP_SHIFT_MAX * w, HIP_SHIFT_MAX * w);
+
   const halfTop = (w / 2) * fit.ks * adjust.scale;
-  const halfBot = (w / 2) * fit.kh * adjust.scale;
+  const halfBot = (w / 2) * fit.kh * adjust.scale * hipFactor;
   // Positions le long de l'axe du buste (n), mesurées depuis la ligne des épaules.
   const top = -fit.dc * h * adjust.scale + adjust.dy * h;
   const bot = h + fit.db * h * adjust.scale + adjust.dy * h;
@@ -85,9 +114,74 @@ export function destinationCorners(lm, fit, adjust) {
   return [
     at(top, side - halfTop), // haut-gauche
     at(top, side + halfTop), // haut-droit
-    at(bot, side + halfBot), // bas-droit
-    at(bot, side - halfBot), // bas-gauche
+    at(bot, side + hipShift + halfBot), // bas-droit
+    at(bot, side + hipShift - halfBot), // bas-gauche
   ];
+}
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// Épouser le contour : resserrement / élargissement maximal d'une rangée par rapport au trapèze. Au-delà, le
+// vêtement serait dénaturé (taille de guêpe) ou la mesure est aberrante.
+const PROFILE_MIN = 0.8;
+const PROFILE_MAX = 1.15;
+/** Au-dessus de cette hauteur de buste (aisselles, épaules, col), le vêtement garde sa forme. */
+export const PROFILE_FADE = 0.25;
+
+/**
+ * Paramètres pour faire épouser au vêtement le CONTOUR du corps (forme non rigide). Le trapèze posé par
+ * destinationCorners a des flancs droits ; le corps, lui, se resserre à la taille, s'élargit au bassin…
+ * Pour chaque hauteur mesurée f (PROFILE_ROWS), la rangée du vêtement est mise à l'échelle autour de son
+ * milieu, en travers du buste : s(f) = (corps(f) × aisance) / largeur du trapèze à cette hauteur, bornée.
+ * Entre les hauteurs : interpolation linéaire ; au-dessus de PROFILE_FADE : s = 1 (col et épaules intacts) ;
+ * sous la dernière : s de la dernière. Appliqué à chaque sommet par skinning.warpPoint.
+ *
+ * @param {import('../contracts.mjs').TorsoLandmarks} lm  repères (écran), les mêmes que destinationCorners
+ * @param {import('../contracts.mjs').Point2D[]} corners  destinationCorners(lm, …)
+ * @param {readonly number[]} rows  hauteurs (silhouette.PROFILE_ROWS)
+ * @param {(number|null)[]} profile  largeur du corps / largeur des épaules par hauteur (null : inconnue)
+ * @param {import('../contracts.mjs').GarmentFit} fit
+ * @returns {object|null}  null si aucune hauteur n'est mesurée (vêtement inchangé)
+ */
+export function profileWarp(lm, corners, rows, profile, fit) {
+  if (!profile?.some((b) => b > 0)) return null;
+  const { u, n, w, S } = torsoAxes(lm);
+  const H = { x: (lm.hl.x + lm.hr.x) / 2, y: (lm.hl.y + lm.hr.y) / 2 };
+  const h = Math.abs((H.x - S.x) * n.x + (H.y - S.y) * n.y);
+  if (h < 1 || w < 1) return null;
+  const Ct = { x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2 };
+  const Cb = { x: (corners[2].x + corners[3].x) / 2, y: (corners[2].y + corners[3].y) / 2 };
+  const halfTop = Math.hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y) / 2;
+  const halfBot = Math.hypot(corners[2].x - corners[3].x, corners[2].y - corners[3].y) / 2;
+  const At = (Ct.x - S.x) * n.x + (Ct.y - S.y) * n.y;
+  const Ab = (Cb.x - S.x) * n.x + (Cb.y - S.y) * n.y;
+  if (Math.abs(Ab - At) < 1) return null;
+  const ease = fit.ease ?? DEFAULT_EASE;
+
+  // Échelle par hauteur mesurée ; hauteurs inconnues : interpolées entre leurs voisines connues.
+  const scale = rows.map((f, i) => {
+    if (!(profile[i] > 0)) return null;
+    const t = clamp((f * h - At) / (Ab - At), 0, 1);
+    const garmentHalf = halfTop + (halfBot - halfTop) * t;
+    return clamp((profile[i] * w * ease) / 2 / garmentHalf, PROFILE_MIN, PROFILE_MAX);
+  });
+  for (let i = 0; i < scale.length; i++) {
+    if (scale[i] !== null) continue;
+    let a = i - 1, b = i + 1;
+    while (a >= 0 && scale[a] === null) a--;
+    while (b < scale.length && scale[b] === null) b++;
+    if (a < 0) scale[i] = scale[b];
+    else if (b >= scale.length) scale[i] = scale[a];
+    else {
+      const k = (rows[i] - rows[a]) / (rows[b] - rows[a]);
+      scale[i] = scale[a] + (scale[b] - scale[a]) * k; // a est déjà rempli (parcours croissant)
+    }
+  }
+  return {
+    S, u, n, h, At, Ab, Ct, Cb,
+    rows: Float64Array.from(rows),
+    scale: Float64Array.from(scale),
+  };
 }
 
 // Objets réutilisés d'une image à l'autre (S5) : la grille source et les Mat ne changent pas tant que la

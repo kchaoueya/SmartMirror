@@ -67,7 +67,8 @@ export function createXRController({ onTilt, onStatus, xr = globalThis.navigator
     st.webgpuLayer = layer.ok;
     st.note = layer.ok ? '' : `pas d'images XR : ${layer.reason}`;
 
-    const space = await session.requestReferenceSpace(ar ? 'local' : 'viewer').catch(() => null);
+    // « local » est fixe. Dans « viewer », attaché à l'appareil, la pose est toujours l'identité : aucune inclinaison mesurée.
+    const space = await session.requestReferenceSpace('local').catch(() => null);
     const floor = ar && has('local-floor') ? await session.requestReferenceSpace('local-floor').catch(() => null) : null;
     const viewer = ar && has('hit-test') ? await session.requestReferenceSpace('viewer').catch(() => null) : null;
     let hitSource = null, panel = null;

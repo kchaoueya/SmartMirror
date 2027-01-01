@@ -121,10 +121,10 @@ test('catalogue : chaque feature a un rôle, et « webgpu » est en tête', () =
   assert.ok(AR_FEATURES.every((f) => f.id && f.role));
 });
 
-test("openBestSession : l'inline de repli marque les features « non demandées »", async () => {
+test("openBestSession : l'inline de repli ne demande que « local » (inclinaison)", async () => {
   const r = await openBestSession(fakeXR({ supported: { inline: true }, webgpu: false }));
   assert.equal(r.mode, 'inline');
-  assert.ok(r.features.filter((f) => f.id !== 'webgpu').every((f) => f.requested === false));
+  assert.ok(r.features.filter((f) => f.id !== 'webgpu').every((f) => f.requested === (f.id === 'local')));
   assert.equal(r.features.find((f) => f.id === 'webgpu').requested, true);   // tentée en inline puis refusée
   const ar = await openBestSession(fakeXR({ supported: { 'immersive-ar': true }, grant: ['local'] }));
   assert.equal(ar.features.find((f) => f.id === 'local').requested, true);

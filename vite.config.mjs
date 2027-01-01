@@ -114,6 +114,7 @@ export default defineConfig(async ({ mode }) => {
           checkout: resolve(ROOT, 'pages/checkout.html'),
           merci:    resolve(ROOT, 'pages/merci.html'),
           info:     resolve(ROOT, 'pages/info.html'),
+          // pages/tests/webxr-lab.html (labo de Salma) n'est pas publiée : elle dessine en WebGL, exclu du projet.
         },
       },
     },

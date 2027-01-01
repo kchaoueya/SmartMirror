@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BONE, JOINTS, applyH, homographyFrom4, defaultSkeleton, computeWeights, boneTransform, skinVertices,
-  prepareSkin, stepBlend, armTarget, buildSkinMesh, gridMesh, PART,
+  prepareSkin, stepBlend, armTarget, buildSkinMesh, gridMesh, PART, seamX,
 } from '../vision/skinning.mjs';
-import { destinationCorners } from '../vision/geometry.mjs';
+import { destinationCorners, estimateHips } from '../vision/geometry.mjs';
 
 const close = (a, b, eps, msg = '') => assert.ok(Math.abs(a - b) <= eps, `${msg} ${a} ≠ ${b} (±${eps})`);
 
@@ -94,8 +94,9 @@ test('bras gauche levé à 90° : le bout de manche suit le poignet, le torse ne
   const i = node(2, 20);
   const d = Math.hypot(out[i * 2] - a.wl.x, out[i * 2 + 1] - a.wl.y);
   assert.ok(d < 2, `bout de manche à ${d.toFixed(2)} px du poignet`);
+  // Torse : immobile au demi-pixel près (le flanc proche de l'aisselle suit très légèrement le bras, voulu).
   for (const j of [node(12, 16), node(12, 8), node(8, 18), node(16, 24)]) {
-    close(out[j * 2], ref[j * 2], 1e-6); close(out[j * 2 + 1], ref[j * 2 + 1], 1e-6);
+    close(out[j * 2], ref[j * 2], 0.5); close(out[j * 2 + 1], ref[j * 2 + 1], 0.5);
   }
   // Le bras droit, lui, n'a pas bougé.
   const k = node(22, 20);
@@ -133,7 +134,8 @@ test('defaultSkeleton sans ancres (ks = kh) : formules du cahier', () => {
 test('defaultSkeleton avec ancres : H(épaule au repos) tombe exactement sur le repère sl', () => {
   const g = { size: [1024, 1024], anchors: [[282, 277], [763, 277], [720, 812], [323, 812]], fit: { ks: 1.28, kh: 1.02, dc: 0.1, db: 0.06 }, sleeves: [[180, 632], [856, 651]] };
   const s = defaultSkeleton(g.fit, 'pull', g);
-  const lm = { sl: { x: 200, y: 150 }, sr: { x: 330, y: 160 }, hl: { x: 230, y: 360 }, hr: { x: 310, y: 362 } };
+  // Hanches sous les épaules, sans mesure de silhouette : le squelette au repos correspond exactement.
+  const lm = estimateHips({ sl: { x: 200, y: 150 }, sr: { x: 330, y: 160 } }, 1.6);
   const corners = destinationCorners(lm, g.fit, { scale: 1, dx: 0, dy: 0 });
   const h = homographyFrom4(g.anchors, corners.map((p) => [p.x, p.y]));
   const [x, y] = applyH(h, s.shoulderL[0] * 1024, s.shoulderL[1] * 1024);
@@ -142,6 +144,12 @@ test('defaultSkeleton avec ancres : H(épaule au repos) tombe exactement sur le 
   const dir = Math.atan2(s.elbowL[1] - s.shoulderL[1], s.elbowL[0] - s.shoulderL[0]);
   const sleeve = Math.atan2(632 / 1024 - s.shoulderL[1], 180 / 1024 - s.shoulderL[0]);
   close(dir, sleeve, 1e-3);
+  // Corps mesuré plus large et bassin décalé : le bas du vêtement s'adapte ; l'épaule au repos ne dérive
+  // que de quelques % de la largeur des épaules (effet de perspective de l'homographie).
+  const real = { ...lm, hl: { x: 230, y: 360 }, hr: { x: 310, y: 362 } };
+  const h2 = homographyFrom4(g.anchors, destinationCorners(real, g.fit, { scale: 1, dx: 0, dy: 0 }, 1.1).map((p) => [p.x, p.y]));
+  const [x2, y2] = applyH(h2, s.shoulderL[0] * 1024, s.shoulderL[1] * 1024);
+  assert.ok(Math.hypot(x2 - 200, y2 - 150) < 0.05 * 130, 'épaule au repos proche du repère');
 });
 
 test('prepareSkin : calcul une seule fois par vêtement (cache)', () => {
@@ -169,8 +177,17 @@ test('transition : stepBlend avance d\'au plus 0,15 par image ; armTarget exige 
 test('buildSkinMesh : 3 pièces, bords de couture doublés, triangles valides', () => {
   const m = buildSkinMesh(...TEX, ANCHORS, GRID);
   const xs = (p) => [...m.part.keys()].filter((i) => m.part[i] === p).map((i) => m.restVertices[i * 2]);
-  assert.deepEqual([Math.min(...xs(PART.BODY)), Math.max(...xs(PART.BODY))], [320, 640]);
-  assert.equal(Math.max(...xs(PART.SLEEVE).filter((x) => x <= 320)), 320); // bord de couture gauche, côté manche
+  // Couture : verticale de l'épaule, repoussée vers l'extérieur sous l'épaule (marge 3 % de 320 px).
+  const margin = 0.03 * 320;
+  const [lo, hi] = [Math.min(...xs(PART.BODY)), Math.max(...xs(PART.BODY))];
+  close(lo, 320 - margin, 0.01); close(hi, 640 + margin, 0.01);
+  // Chaque sommet du bord gauche du buste existe aussi côté manche (bords de couture doublés).
+  const key = (i) => `${m.restVertices[i * 2]},${m.restVertices[i * 2 + 1]}`;
+  const sleeveKeys = new Set([...m.part.keys()].filter((i) => m.part[i] === PART.SLEEVE).map(key));
+  for (const i of m.part.keys()) {
+    if (m.part[i] === PART.BODY && m.restVertices[i * 2] < 330) assert.ok(sleeveKeys.has(key(i)), `couture doublée ${key(i)}`);
+    if (m.part[i] === PART.BODY) close(m.restVertices[i * 2], Math.min(Math.max(m.restVertices[i * 2], seamX(ANCHORS, 0, m.restVertices[i * 2 + 1])), seamX(ANCHORS, 1, m.restVertices[i * 2 + 1])), 1e-3);
+  }
   assert.ok(m.index.every((i) => i < m.count));
   // Sans ancres : une seule pièce, identique à la grille simple.
   assert.equal(buildSkinMesh(...TEX, null, GRID).count, (GRID.cols + 1) * (GRID.rows + 1));
@@ -184,15 +201,15 @@ test('pièces : couture fermée près de l\'épaule, ouverte sous l\'aisselle qu
   a.el = { x: a.sl.x - l1, y: a.sl.y };
   a.wl = { x: a.el.x - l2, y: a.sl.y };
   const out = skinVertices({ restVertices: mesh.restVertices, weights: wts, torsoH: H, skeletonRest: SKEL, armsCurrent: a, armBlend: { left: 1, right: 1 }, out: new Float64Array(mesh.count * 2) });
-  // Paires de sommets confondus au repos sur la couture gauche (x = 320) : un dans chaque pièce.
+  // Paires de sommets confondus au repos sur la couture gauche (x = seamX) : un dans chaque pièce.
   const pairs = new Map();
   for (let i = 0; i < mesh.count; i++) {
-    if (mesh.restVertices[i * 2] !== 320) continue;
     const y = mesh.restVertices[i * 2 + 1];
+    if (Math.abs(mesh.restVertices[i * 2] - seamX(ANCHORS, 0, y)) > 1e-3) continue;
     pairs.set(y, [...(pairs.get(y) ?? []), i]);
   }
   const gap = (y) => { const [i, j] = pairs.get(y); return Math.hypot(out[i * 2] - out[j * 2], out[i * 2 + 1] - out[j * 2 + 1]); };
-  assert.ok(gap(320) < 1, `couture à hauteur d'épaule : ${gap(320).toFixed(2)} px`);
+  assert.ok(gap(280) < 1, `couture à hauteur d'épaule : ${gap(280).toFixed(2)} px`);
   assert.ok(gap(800) > 20, `couture sous l'aisselle : ${gap(800).toFixed(2)} px`);
   // Au repos (bras = squelette passé par H), la couture est fermée partout.
   const still = skinVertices({ restVertices: mesh.restVertices, weights: wts, torsoH: H, skeletonRest: SKEL, armsCurrent: restArms(), armBlend: { left: 1, right: 1 }, out: new Float64Array(mesh.count * 2) });
@@ -201,4 +218,46 @@ test('pièces : couture fermée près de l\'épaule, ouverte sous l\'aisselle qu
   const flank = [...pairs.values()].map(([i, j]) => (mesh.part[i] === PART.BODY ? i : j)).at(-6);
   const [hx, hy] = applyH(H, mesh.restVertices[flank * 2], mesh.restVertices[flank * 2 + 1]);
   close(out[flank * 2], hx, 1e-6); close(out[flank * 2 + 1], hy, 1e-6);
+});
+
+// ─── Ombrage de volume ──────────────────────────────────────────────────────
+import { shadeVertices } from '../vision/skinning.mjs';
+
+test('ombrage : milieu du buste clair, flancs plus sombres, couture continue', () => {
+  const g = { size: [600, 900], anchors: [[171, 298], [427, 298], [431, 630], [171, 630]], fit: { ks: 1.27, kh: 1.27, dc: 0.1, db: 0.06 }, category: 'tshirt', sleeves: [[131, 447], [468, 448]] };
+  const sk = prepareSkin(g);
+  const { shade, mesh } = sk;
+  assert.equal(shade.length, mesh.count);
+  assert.ok(shade.every((v) => v > 0.5 && v <= 1));
+  const at = (x, y) => { // sommet du buste le plus proche
+    let best = -1, d = Infinity;
+    for (let i = 0; i < mesh.count; i++) {
+      if (mesh.part[i] !== PART.BODY) continue;
+      const e = Math.hypot(mesh.restVertices[i * 2] - x, mesh.restVertices[i * 2 + 1] - y);
+      if (e < d) { d = e; best = i; }
+    }
+    return shade[best];
+  };
+  assert.ok(at(299, 450) > at(180, 450) + 0.1, 'milieu plus clair que le flanc');
+  // Couture : deux sommets confondus (buste / manche) au-dessus de l'aisselle → même ombrage.
+  for (let i = 0; i < mesh.count; i++) for (let j = i + 1; j < mesh.count; j++) {
+    if (mesh.part[i] === mesh.part[j]) continue;
+    if (mesh.restVertices[i * 2] !== mesh.restVertices[j * 2] || mesh.restVertices[i * 2 + 1] !== mesh.restVertices[j * 2 + 1]) continue;
+    if (mesh.restVertices[i * 2 + 1] > 320) continue; // près de l'épaule seulement
+    close(shade[i], shade[j], 0.02, `couture (${mesh.restVertices[i * 2]}, ${mesh.restVertices[i * 2 + 1]})`);
+  }
+});
+
+// ─── Rotation partielle (épaule) ────────────────────────────────────────────
+import { rotationBlend } from '../vision/skinning.mjs';
+
+test('rotationBlend : w = 1 → transformation complète, w = 0 → identité, w = ½ → pas de pincement', () => {
+  // Os : pivot (0, 0) → (0, 100) au repos ; courant : pivot (10, 0), tourné de 90° (vers −x), même longueur.
+  const r = Float64Array.from([0, 0, 10, 0, Math.PI / 2, 1, 0, 1]);
+  const out = [0, 0];
+  rotationBlend(r, 1, 0, 100, out); close(out[0], 10 - 100, 1e-9); close(out[1], 0, 1e-9);
+  rotationBlend(r, 0, 3, 40, out); close(out[0], 3, 1e-9); close(out[1], 40, 1e-9);
+  // À mi-chemin : le point reste à 100 px du pivot (le mélange des positions le ramènerait à ≈ 71 px).
+  rotationBlend(r, 0.5, 0, 100, out);
+  close(Math.hypot(out[0] - 5, out[1]), 100, 1e-9);
 });

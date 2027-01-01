@@ -74,6 +74,88 @@ export function buildCatalog(garments, onSelect) {
 }
 
 /**
+ * Couleur lisible (noir ou blanc) sur une pastille : celle qui contraste le plus (luminance relative WCAG).
+ * @param {string} hex  '#rrggbb'
+ * @returns {'#000'|'#fff'}
+ */
+export function readableOn(hex) {
+  const lin = (i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const Y = 0.2126 * lin(1) + 0.7152 * lin(3) + 0.0722 * lin(5);
+  // Contraste avec le noir (Y + 0,05) / 0,05, avec le blanc 1,05 / (Y + 0,05) : égaux pour Y ≈ 0,179.
+  return Y > 0.179 ? '#000' : '#fff';
+}
+
+/**
+ * Navigation au clavier dans un groupe de boutons radio (flèches, Début, Fin), en boucle.
+ * @returns {number|null}  nouvel indice, null si la touche ne concerne pas le groupe
+ */
+export function radioKeyIndex(current, key, count) {
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (current + 1) % count;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (current - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}
+
+/**
+ * Pastilles de couleur du haut affiché (F06), groupe radio accessible : une seule couleur choisie, Tab entre
+ * dans le groupe sur la couleur choisie, les flèches passent d'une couleur à l'autre (et la choisissent).
+ * Choix visible sans dépendre de la couleur : anneau + coche. « Origine » = photo du produit.
+ * Section masquée si le haut n'a pas de couleur.
+ * @param {{name:string, texture:string, thumb?:string, colors:{id:string, name:string, hex:string}[]}} garment
+ * @param {string} selectedId  'original' ou l'id d'une couleur
+ * @param {(colorId: string) => void} onSelect
+ */
+export function buildColors(garment, selectedId, onSelect) {
+  const root = $('colors');
+  const choices = [{ id: 'original', name: 'Origine', hex: null }, ...(garment.colors ?? [])];
+  const visible = choices.length > 1;
+  root.hidden = !visible;
+  $('colors-title').hidden = !visible;
+  root.replaceChildren();
+  if (!visible) return;
+  root.setAttribute('role', 'radiogroup');
+  root.setAttribute('aria-label', `Couleur du vêtement ${garment.name}`);
+  const buttons = choices.map((c) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch';
+    b.dataset.id = c.id;
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-label', c.name);
+    b.title = c.name;
+    if (c.hex) {
+      b.style.background = c.hex;
+      b.style.color = readableOn(c.hex);
+    } else {
+      b.classList.add('swatch-original');
+      b.style.backgroundImage = `url("${garment.thumb ?? garment.texture}")`;
+    }
+    b.addEventListener('click', () => { select(c.id); onSelect(c.id); });
+    b.addEventListener('keydown', (e) => {
+      const next = radioKeyIndex(choices.findIndex((x) => x.id === c.id), e.key, choices.length);
+      if (next === null) return;
+      e.preventDefault();
+      buttons[next].focus();
+      buttons[next].click();
+    });
+    return b;
+  });
+  function select(id) {
+    for (const b of buttons) {
+      const on = b.dataset.id === id;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1; // « tabindex itinérant » : un seul arrêt de Tab pour tout le groupe
+    }
+  }
+  root.append(...buttons);
+  select(choices.some((c) => c.id === selectedId) ? selectedId : 'original');
+}
+
+/**
  * Branche les commandes. Les callbacks sont fournis par main.js.
  */
 export function bindControls({ onStart, onStop, onAdjust, onReset, onDiagnostic, onRecord, onExport }) {
@@ -172,13 +254,32 @@ const isUnit = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n
 const isSkeleton = (s) => s && typeof s === 'object'
   && SKELETON_JOINTS.every((k) => Array.isArray(s[k]) && s[k].length === 2 && s[k].every(isUnit));
 const isPos = (n) => typeof n === 'number' && Number.isFinite(n) && n > 0;
+
+/**
+ * Couleurs d'un haut (F06) : [{ id, name, hex: '#rrggbb' }]. hex = couleur TYPIQUE du tissu recoloré
+ * (textures.recolorLab vise sa clarté et sa teinte) et couleur de la pastille. 'original' est réservé à la
+ * photo d'origine. Une couleur mal décrite est écartée (avertissement) ; le haut reste utilisable.
+ * @returns {{id:string, name:string, hex:string}[]}
+ */
+function validColors(colors, where, warnings) {
+  if (colors === undefined) return [];
+  if (!Array.isArray(colors)) { warnings.push(`${where} : colors doit être une liste, ignoré`); return []; }
+  const ids = new Set(['original']);
+  return colors.filter((c, k) => {
+    const ok = c && typeof c.id === 'string' && c.id && !ids.has(c.id) && typeof c.name === 'string' && c.name
+      && typeof c.hex === 'string' && /^#[0-9a-f]{6}$/i.test(c.hex);
+    if (!ok) warnings.push(`${where} : couleur n°${k + 1} ignorée ({ id unique, name, hex: '#rrggbb' })`);
+    else ids.add(c.id);
+    return ok;
+  });
+}
 const isNonNeg = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 
 /**
  * Schéma de catalog.json (fonction pure, testée dans tests/catalog.test.mjs) :
  *   { version: number, garments: [{ id, name, texture, size?: [w, h], fit: {ks, kh, dc, db}, anchors?: [[x, y] ×4],
  *     sleeves?: [[x, y] ×2], category?: string, skeleton?: { shoulderL: [u, v], … 8 articulations },
- *     colors?: [...] }] }
+ *     colors?: [{ id, name, hex: '#rrggbb' }], recolorDetail?: number }] }
  * @returns {{catalog: {version:number, garments:object[]}, warnings: string[]}}
  * @throws si le catalogue n'a aucun vêtement utilisable
  */
@@ -213,7 +314,13 @@ export function validateCatalog(json) {
     if (g?.category !== undefined && (typeof g.category !== 'string' || !g.category)) problems.push('category invalide');
     if (problems.length) { warnings.push(`${where} ignoré : ${problems.join(', ')}`); return; }
     seen.add(g.id);
-    const garment = { ...g, size, colors: Array.isArray(g.colors) ? g.colors : [] };
+    const garment = { ...g, size, colors: validColors(g.colors, where, warnings) };
+    // recolorDetail (facultatif) : écarts de clarté gardés par la recoloration (textures.recolorLab, detail) ;
+    // > 1 pour un tissu très sombre, dont les plis seraient presque effacés. Mal formé : 1.
+    if (g.recolorDetail !== undefined && !(isPos(g.recolorDetail) && g.recolorDetail <= 4)) {
+      warnings.push(`${where} : recolorDetail invalide (nombre de 0 à 4), 1 utilisé`);
+      delete garment.recolorDetail;
+    }
     // skeleton (facultatif, skinning des manches) : 8 articulations [u, v] dans [0, 1]. Invalide : le
     // vêtement reste utilisable avec le squelette par défaut (avertissement seulement).
     if (g.skeleton !== undefined && !isSkeleton(g.skeleton)) {
@@ -227,6 +334,13 @@ export function validateCatalog(json) {
       && typeof src.id === 'string' && src.id)) {
       warnings.push(`${where} : source invalide ({ dataset, id, license }), ignorée`);
       delete garment.source;
+    }
+    // neck (facultatif) : encolure [cx, cy, rx, ry] en pixels de texture, découpée au chargement
+    // (textures.cutNeck) pour que le cou de la personne passe DEVANT le dos du col. Mal formé : ignoré.
+    if (g.neck !== undefined && g.neck !== null
+      && !(Array.isArray(g.neck) && g.neck.length === 4 && g.neck.every(isNonNeg) && g.neck[2] > 0 && g.neck[3] > 0)) {
+      warnings.push(`${where} : neck invalide ([cx, cy, rx, ry]), encolure non découpée`);
+      delete garment.neck;
     }
     garments.push(garment);
   });

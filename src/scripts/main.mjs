@@ -2,7 +2,7 @@
 // Le squelette démarre même si les modules ne sont pas encore implémentés : l'erreur s'affiche dans le statut.
 import { AppState, DEFAULT_ADJUST } from './contracts.mjs';
 import { store, setState, onStateChange } from './state.mjs';
-import { renderState, bindControls, resetControls, loadCatalog, buildCatalog, showPlacement } from './ui/ui.mjs';
+import { renderState, bindControls, resetControls, loadCatalog, buildCatalog, buildColors, showPlacement } from './ui/ui.mjs';
 import { drawDiagnostic, clearDiagnostic } from './ui/diagnostic.mjs';
 import { bindXRPanel, updateXRPanel } from './ui/xr-panel.mjs';
 import { RateCounter } from './metrics/metrics.mjs';
@@ -14,13 +14,14 @@ import { createPoseDetector, detectTorso, resetPoseDetector, torsoReliability, M
 import { OpticalFlowTracker } from './vision/tracker.mjs';
 import { TorsoFilter, EmaFilter } from './vision/filters.mjs';
 import { computeFrame, torsoToDisplay, isVisibleOnScreen } from './vision/coords.mjs';
-import { destinationCorners, computeTransform, estimateHips, torsoRatio, DEFAULT_TORSO_RATIO } from './vision/geometry.mjs';
+import { destinationCorners, computeTransform, estimateHips, torsoRatio, profileWarp, DEFAULT_TORSO_RATIO } from './vision/geometry.mjs';
+import { PROFILE_ROWS, HIP_ROW } from './vision/silhouette.mjs';
 import { prepareSkin, skinVertices, armTarget, stepBlend } from './vision/skinning.mjs';
 import { Placement, shoulderRatio, cornersOutside } from './vision/placement.mjs';
 
 import { createRenderer, THREE } from './render/renderer.mjs';
 import { GarmentMesh } from './render/garment-mesh.mjs';
-import { loadGarmentTexture } from './render/textures.mjs';
+import { loadGarmentTexture, sceneTint, TextureCache, variantTexture, printMask, hexToLab } from './render/textures.mjs';
 
 const INFERENCE_INTERVAL_MS = 66; // ≈ 15 inférences/s, à fixer après les mesures S1
 // Délai avant masquage (F08) : ≈ 7 inférences manquées à 15/s. Plus court, le vêtement clignote au moindre
@@ -41,6 +42,31 @@ const torsoFilter = new TorsoFilter({ mode: 'kalman' });
 // Proportions du buste de la personne (hauteur / largeur des épaules), apprises tant que les hanches sont
 // visibles, puis utilisées par le mode dégradé « épaules seules » (Salma, S5).
 const ratioFilter = new EmaFilter(0.1);
+// Contour RÉEL du corps (silhouette.mjs ; MoveNet ne fournit pas de masque : inactif tant qu'aucun modèle WebGPU ne le donne) : largeur, en largeurs d'épaules, à chaque
+// hauteur de PROFILE_ROWS. Mesuré quand le buste est entier (une hauteur n'est retenue que si aucun bras n'y
+// touche le flanc), lissé, puis gardé pour cette personne. Largeur aux hanches → bas du vêtement
+// (destinationCorners) ; contour complet → flancs du vêtement (profileWarp).
+const profileFilters = PROFILE_ROWS.map(() => new EmaFilter(0.15));
+const bodyFilter = profileFilters[HIP_ROW];
+const profileValues = () => profileFilters.map((f) => f.value);
+
+// Éclairage de la pièce (textures.sceneTint) : la vidéo est réduite à 16 × 12 px et moyennée, toutes les
+// TINT_INTERVAL_MS (coût négligeable), puis lissée pour ne pas suivre les variations d'exposition de la caméra.
+const TINT_INTERVAL_MS = 400;
+const tintCanvas = document.createElement('canvas');
+tintCanvas.width = 16; tintCanvas.height = 12;
+const tintCtx = tintCanvas.getContext('2d', { willReadFrequently: true });
+const tint = [1, 1, 1];
+let lastTint = 0;
+
+function updateTint(now) {
+  if (now - lastTint < TINT_INTERVAL_MS || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+  lastTint = now;
+  tintCtx.drawImage(video, 0, 0, tintCanvas.width, tintCanvas.height);
+  const target = sceneTint(tintCtx.getImageData(0, 0, tintCanvas.width, tintCanvas.height).data);
+  for (let c = 0; c < 3; c++) tint[c] += 0.3 * (target[c] - tint[c]);
+  ctx.garment?.setTint(tint);
+}
 
 // Haut affiché : fit, taille et ancres ne changent qu'une fois sa texture chargée, pour ne jamais poser
 // l'ancienne texture avec les ancres de la nouvelle.
@@ -57,17 +83,75 @@ let bodyFull = false; // dernière mesure : épaules + hanches fiables et à l'�
 let faceOk = false;   // dernier nez détecté fiable et à l'écran (le flux optique ne suit pas le visage)
 let lastFrame = null; // dimensions de l'affichage (largeur des épaules relative, coins hors de l'image)
 
+// Textures du haut affiché (original puis couleurs), chacune créée une seule fois (textures.TextureCache).
+// Changement de haut : la nouvelle texture est posée AVANT de libérer l'ancien cache (jamais de texture
+// libérée à l'écran) ; une sélection dépassée par un clic plus récent est abandonnée et libérée.
+let garmentTextures = new TextureCache();
+let selecting = 0;
+// Couleurs (F06) : masque des logos du haut affiché (calculé une fois, commun à ses couleurs), dernière
+// demande de couleur (une couleur terminée après un clic plus récent est ignorée), coût de la dernière recoloration.
+let printKeep = null;
+let coloring = 0;
+let recolorMs = null;
+
 function selectGarment(g) {
-  return loadGarmentTexture(THREE, g.texture)
+  const token = ++selecting; // AVANT le retour anticipé : annule aussi un chargement d'un autre haut en cours
+  if (g === shown) return Promise.resolve(); // déjà affiché : rien à recharger
+  const cache = new TextureCache();
+  return cache.get('original', () => loadGarmentTexture(THREE, g.texture, g))
     .then(tex => {
+      if (token !== selecting || !tex) { cache.clear(); return; }
       ctx.garment?.setTexture(tex);
+      garmentTextures.clear();
+      garmentTextures = cache;
       shown = g;
+      printKeep = null;
+      coloring++; // une couleur de l'ancien haut en cours de calcul ne sera pas posée
+      store.colorId = 'original';
+      recolorMs = null;
+      buildColors(g, store.colorId, selectColor);
       store.fit = g.fit;
       skin = prepareSkin(g);
-      ctx.garment?.setGeometry(skin.uv, skin.mesh.index, skin.mesh.part);
+      ctx.garment?.setGeometry(skin.uv, skin.mesh.index, skin.mesh.part, skin.shade);
     })
     .catch(e => console.warn('[Texture] chargement échoué :', e.message));
 }
+/**
+ * Change la couleur du haut affiché (F06) SANS interrompre l'essayage : seule la texture du maillage change.
+ * Caméra, suivi, filtres et « Placez-vous » (3-2-1) ne sont pas touchés : la boucle continue à l'image suivante.
+ * Chaque couleur est calculée au premier choix (recoloration Lab, logos protégés) puis reprise du cache.
+ * @param {string} colorId  'original' ou l'id d'une couleur du catalogue
+ */
+function selectColor(colorId) {
+  const g = shown;
+  if (!g || colorId === store.colorId) return Promise.resolve();
+  const token = ++coloring;
+  const color = g.colors.find((c) => c.id === colorId);
+  const cache = garmentTextures;
+  const make = async () => {
+    const original = await cache.get('original', () => loadGarmentTexture(THREE, g.texture, g));
+    const pixels = original?.userData.pixels;
+    if (!pixels) throw new Error('pixels du vêtement indisponibles (texture non nettoyée)');
+    const t0 = performance.now();
+    printKeep ??= printMask(pixels.data, pixels.width, pixels.height); // une fois par haut
+    const tex = variantTexture(THREE, pixels, hexToLab(color.hex), { keep: printKeep, detail: g.recolorDetail ?? 1 });
+    recolorMs = performance.now() - t0;
+    console.info(`[Couleur] ${g.id} / ${colorId} : ${recolorMs.toFixed(0)} ms (une seule fois)`);
+    return tex;
+  };
+  return cache.get(colorId, colorId === 'original' || !color ? () => null : make)
+    .then((tex) => {
+      if (token !== coloring || g !== shown || cache !== garmentTextures) return; // dépassée par un clic plus récent
+      if (!tex) throw new Error(`couleur inconnue : « ${colorId} »`);
+      ctx.garment?.setTexture(tex);
+      store.colorId = colorId;
+    })
+    .catch((e) => {
+      console.warn('[Couleur] changement impossible :', e.message);
+      if (g === shown) buildColors(g, store.colorId, selectColor); // pastilles remises sur la couleur affichée
+    });
+}
+
 const renderRate = new RateCounter();
 const inferRate = new RateCounter();
 let loopId = 0;
@@ -80,6 +164,9 @@ let lostSince = 0;
 // Compensation de tilt WebXR (mobile) : inclinaison du device en radians, mise à jour par la boucle XR.
 // Séparé de store.adjust (réglages manuels utilisateur) pour ne pas les mélanger.
 const xrTilt = { roll: 0, pitch: 0 };
+// Inclinaison au moment de la dernière mesure des repères (MoveNet ou flux optique). Les repères
+// suivent déjà l'image : seul le mouvement du device DEPUIS cette mesure reste à compenser.
+const xrTiltAtMeasure = { roll: 0, pitch: 0 };
 const XR_TILT_SCALE = 0.15; // fraction de largeur d'épaules par radian (~naturel jusqu'à 30°)
 
 /** Repart de zéro : plus de repères, ni de suivi, ni d'historique de filtre. */
@@ -92,6 +179,7 @@ function resetTracking() {
   resetPoseDetector(ctx.detector);
   torsoFilter.reset();
   ratioFilter.reset();
+  for (const f of profileFilters) f.reset();
   armBlend.left = armBlend.right = armGoal.left = armGoal.right = 0;
   bodyFull = faceOk = false;
 }
@@ -219,6 +307,7 @@ function stop() {
   placement.reset();
   showPlacement(null);
   xrTilt.roll = xrTilt.pitch = 0;
+  xrTiltAtMeasure.roll = xrTiltAtMeasure.pitch = 0;
   ctx.gfx?.endXRSession();
   updateXRPanel(null);
   setState(AppState.STOPPED);
@@ -253,6 +342,8 @@ function step(now) {
   const frame = raw && raw !== lastRaw ? computeFrame(video, true) : null; // true = miroir, comme le CSS
   if (frame) {
     lastRaw = raw;
+    xrTiltAtMeasure.roll = xrTilt.roll;
+    xrTiltAtMeasure.pitch = xrTilt.pitch;
     let torso = torsoToDisplay(raw, frame);
     // Le vêtement n'est placé que si les repères utilisés sont fiables ET visibles à l'écran (F02, F08).
     // En mode « épaules seules », les hanches sont justement souvent hors champ : seules les épaules comptent.
@@ -268,6 +359,8 @@ function step(now) {
       if (level === 'full') {
         const r = torsoRatio(torso);
         if (r !== null) ratioFilter.update(r); // apprend les proportions de cette personne
+        // et son contour réel (vêtement sur mesure) : chaque hauteur mesurable met à jour la sienne.
+        raw.bodyProfile?.forEach((b, i) => { if (b > 0) profileFilters[i].update(b); });
       } else {
         torso = estimateHips(torso, ratioFilter.value ?? DEFAULT_TORSO_RATIO);
       }
@@ -295,17 +388,21 @@ function step(now) {
   // 4. Homographie OpenCV.js (Salma) → maillage (Tasnim).
   let transform = null;
   let corners = null;
+  let warp = null;
   if (valid && ctx.cv) {
     const fit = store.fit ?? { ks: 1.35, kh: 1.25, dc: 0.12, db: 0.1 };
-    // Offset XR (tilt mobile) ajouté aux réglages manuels utilisateur sans les écraser.
+    // Offset XR (tilt mobile) ajouté aux réglages manuels utilisateur sans les écraser :
+    // seulement la variation depuis la dernière mesure, sinon un téléphone tenu incliné décalerait le vêtement en permanence.
     const adjustWithXR = {
       scale: store.adjust.scale,
-      dx: store.adjust.dx + xrTilt.roll  * XR_TILT_SCALE,
-      dy: store.adjust.dy + xrTilt.pitch * XR_TILT_SCALE,
+      dx: store.adjust.dx + (xrTilt.roll - xrTiltAtMeasure.roll) * XR_TILT_SCALE,
+      dy: store.adjust.dy + (xrTilt.pitch - xrTiltAtMeasure.pitch) * XR_TILT_SCALE,
     };
-    corners = destinationCorners(store.landmarks, fit, adjustWithXR);
+    corners = destinationCorners(store.landmarks, fit, adjustWithXR, bodyFilter.value);
     const [texW, texH] = shown?.size ?? [1024, 1024];
     transform = computeTransform(ctx.cv, corners, texW, texH, shown?.anchors);
+    // Forme non rigide : les flancs du vêtement épousent le contour mesuré du corps (null tant qu'inconnu).
+    warp = profileWarp(store.landmarks, corners, PROFILE_ROWS, profileValues(), fit);
   }
   // 4 bis. Skinning des manches (Salma) : le buste garde l'homographie, les manches suivent les bras.
   // Le mélange avance d'au plus 0,15 par image : une manche ne saute jamais quand un bras apparaît ou se perd.
@@ -315,7 +412,7 @@ function step(now) {
     const t0 = performance.now();
     const vertices = skinVertices({
       restVertices: skin.mesh.restVertices, weights: skin.weights, torsoH: transform.homography,
-      skeletonRest: skin.skeletonRest, armsCurrent: store.landmarks, armBlend, out: skin.vertices,
+      skeletonRest: skin.skeletonRest, armsCurrent: store.landmarks, armBlend, warp, out: skin.vertices,
     });
     skinMs += 0.05 * (performance.now() - t0 - skinMs);
     ctx.garment?.setVertices(vertices);
@@ -330,6 +427,9 @@ function step(now) {
   showPlacement(view);
   ctx.garment?.setVisible(Boolean(valid && transform && view.visible));
 
+  // 4 quater. Éclairage de la pièce appliqué au vêtement (fin de l'effet « autocollant »).
+  if (valid) updateTint(now);
+
   // 5. Rendu WebGPU (Tasnim).
   if (ctx.gfx) { ctx.gfx.render(); renderRate.tick(now); updateXRPanel(ctx.gfx.xrStatus()); }
 
@@ -338,6 +438,9 @@ function step(now) {
     drawDiagnostic(diagCtx, seen, transform);
     const modeLabel = { full: 'buste complet', shoulders: 'épaules seules', none: '—' }[mode];
     stats.textContent = `rendu : ${renderRate.fps} img/s\ninférence : ${inferRate.fps} /s\nétat : ${store.state}\nmode : ${modeLabel}`
+      + `\ncontour du corps : ${profileFilters.some((f) => f.value) ? profileFilters.map((f) => f.value?.toFixed(2) ?? '—').join(' ') : 'non mesuré'}`
+      + `\néclairage : ${tint.map((c) => c.toFixed(2)).join(' ')}`
+      + `\ncouleur : ${store.colorId ?? '—'}${recolorMs === null ? '' : ` (dernière recoloration ${recolorMs.toFixed(0)} ms)`}`
       + `\nskinning : ${skinMs.toFixed(3)} ms (bras G ${armBlend.left.toFixed(2)}, D ${armBlend.right.toFixed(2)})`
       + xrLine();
   }

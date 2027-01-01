@@ -63,19 +63,19 @@ export async function openBestSession(xr, { features = AR_FEATURES.map((f) => f.
   };
   const plan = [
     ['immersive-ar', true, () => arInit(true)],
-    ['inline', true, () => ({ requiredFeatures: ['webgpu'] })],
+    ['inline', true, () => ({ requiredFeatures: ['webgpu'], optionalFeatures: ['local'] })],
     ['immersive-ar', false, () => arInit(false)],
-    ['inline', false, () => undefined],
+    ['inline', false, () => ({ optionalFeatures: ['local'] })],
   ];
   for (const [mode, webgpuRequis, makeInit] of plan) {
     if (!modes[mode] || !allow.includes(mode)) continue;
     try {
       const init = makeInit();
-      const session = init ? await xr.requestSession(mode, init) : await xr.requestSession(mode);
+      const session = await xr.requestSession(mode, init);
       const enabled = [...(session.enabledFeatures ?? [])];
       attempts.push({ mode, webgpuRequis, ok: true });
-      // Features réellement demandées dans cet essai (l'inline de repli n'en demande aucune).
-      const asked = new Set([...(init?.requiredFeatures ?? []), ...(init?.optionalFeatures ?? [])]);
+      // Features réellement demandées dans cet essai (inline : seulement « local », pour suivre l'orientation).
+      const asked = new Set([...(init.requiredFeatures ?? []), ...(init.optionalFeatures ?? [])]);
       if (attempts.some((a) => a.webgpuRequis)) asked.add('webgpu');   // demandée puis refusée : affichée « non », pas « non demandée »
       const summary = summarizeFeatures(features, enabled).map((f) => ({ ...f, requested: asked.has(f.id) }));
       return { mode, session, webgpuRequis, enabled, features: summary, attempts };

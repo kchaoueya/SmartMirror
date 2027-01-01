@@ -1,0 +1,53 @@
+- generic [active] [ref=f2e1]:
+  - banner [ref=f2e2]:
+    - link "← Catalogue" [ref=f2e3] [cursor=pointer]:
+      - /url: /pages/home.html
+    - heading "SmartMirror AR" [level=1] [ref=f2e4]
+    - generic [ref=f2e5]: Prêt.
+  - main [ref=f2e6]:
+    - generic [ref=f2e7]:
+      - paragraph [ref=f2e8]: Placez-vous de face, à environ 1,5–2 m, épaules et hanches visibles, avec un bon éclairage.
+      - button "Démarrer l'essayage" [ref=f2e9] [cursor=pointer]
+    - complementary [ref=f2e10]:
+      - heading "Catalogue" [level=2] [ref=f2e11]
+      - generic [ref=f2e12]:
+        - button "T-shirt strass" [ref=f2e13] [cursor=pointer]
+        - button "T-shirt rayé" [ref=f2e14] [cursor=pointer]
+        - button "Pull gris" [ref=f2e15] [cursor=pointer]
+        - button "Pull jaune" [ref=f2e16] [cursor=pointer]
+        - button "Sweat" [ref=f2e17] [cursor=pointer]
+        - button "Chemise blouse lilas" [ref=f2e18] [cursor=pointer]
+        - button "Pull bordeaux" [ref=f2e19] [cursor=pointer]
+        - button "Pull col roule noir" [ref=f2e20] [cursor=pointer]
+        - button "Pull gris clair" [ref=f2e21] [cursor=pointer]
+        - button "Pull noir dentelle" [ref=f2e22] [cursor=pointer]
+        - button "Pull rouge bandes" [ref=f2e23] [cursor=pointer]
+        - button "T-shirt beige imprime" [ref=f2e24] [cursor=pointer]
+        - button "T-shirt blanc imprime" [ref=f2e25] [cursor=pointer]
+        - button "T-shirt blanc logo" [ref=f2e26] [cursor=pointer]
+        - button "T-shirt bordeaux court" [ref=f2e27] [cursor=pointer]
+        - button "T-shirt gris logo" [ref=f2e28] [cursor=pointer]
+        - button "T-shirt lilas logo" [ref=f2e29] [cursor=pointer]
+        - button "T-shirt marine bandes" [ref=f2e30] [cursor=pointer]
+        - button "T-shirt noir chevron" [ref=f2e31] [cursor=pointer]
+        - button "T-shirt rose" [ref=f2e32] [cursor=pointer]
+        - button "T-shirt tricolore" [ref=f2e33] [cursor=pointer]
+      - heading "Couleur" [level=2] [ref=f2e34]
+      - heading "Réglages" [level=2] [ref=f2e35]
+      - generic [ref=f2e36]:
+        - text: Taille
+        - slider "Taille" [ref=f2e37]: "1"
+        - status [ref=f2e38]: 100 %
+      - generic [ref=f2e39]:
+        - text: Décalage X
+        - slider "Décalage X" [ref=f2e40]: "0"
+        - status [ref=f2e41]: 0 %
+      - generic [ref=f2e42]:
+        - text: Décalage Y
+        - slider "Décalage Y" [ref=f2e43]: "0"
+        - status [ref=f2e44]: 0 %
+      - button "Réinitialiser" [ref=f2e45] [cursor=pointer]
+      - generic [ref=f2e46]:
+        - checkbox "Mode diagnostic" [ref=f2e47]
+        - text: Mode diagnostic
+      - button "Arrêter" [ref=f2e48] [cursor=pointer]

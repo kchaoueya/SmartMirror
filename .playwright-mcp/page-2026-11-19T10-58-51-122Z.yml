@@ -1,0 +1,20 @@
+- main [ref=e2]:
+  - complementary [ref=e5]:
+    - heading "Squelette du vêtement" [level=2] [ref=e6]
+    - generic [ref=e7]:
+      - text: Vêtement
+      - combobox "Vêtement" [ref=e8]:
+        - option "T-shirt strass" [selected]
+        - option "T-shirt rayé"
+        - option "Pull gris"
+        - option "Pull jaune"
+        - option "Sweat"
+    - generic [ref=e9]:
+      - checkbox "Afficher les poids (os dominant)" [checked] [ref=e10]
+      - text: Afficher les poids (os dominant)
+    - generic [ref=e11]: buste bras G avant-bras G bras D avant-bras D
+    - generic [ref=e17]: "Glisser un point pour le déplacer. Épaules et hanches = articulations (repères MediaPipe), pas les coutures. Coudes et poignets : là où seraient ceux d'une personne portant le vêtement à plat."
+    - button "Revenir au squelette par défaut" [ref=e18]
+    - button "Copier le JSON « skeleton »" [ref=e19]
+    - textbox [ref=e20]: "\"skeleton\": {\"shoulderL\":[0.333,0.348],\"shoulderR\":[0.666,0.348],\"elbowL\":[0.148,0.539],\"elbowR\":[0.851,0.539],\"wristL\":[0,0.694],\"wristR\":[1,0.694],\"hipL\":[0.399,0.715],\"hipR\":[0.599,0.715]}"
+    - generic [ref=e21]: Squelette par défaut (calculé depuis les ancres et les manches).
