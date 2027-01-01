@@ -8,7 +8,9 @@ export class GarmentMesh {
   constructor(THREE, scene) {
     this.THREE = THREE;
     this.scene = scene;
-    this._texture = null; // référence gardée pour libérer la mémoire GPU au changement de haut
+    // Texture affichée. Elle appartient à TextureCache (textures.mjs), qui la libère : le maillage ne la
+    // libère jamais, sinon une couleur gardée en cache serait détruite au premier changement de couleur.
+    this._texture = null;
 
     // Géométrie subdivisée : chaque quad est découpé en 2 triangles → la texture se déforme correctement sous perspective.
     const geo = new THREE.PlaneGeometry(1, 1, GRID.cols, GRID.rows);
@@ -73,17 +75,17 @@ export class GarmentMesh {
     this.mesh.visible = visible;
   }
 
-  /** @param {THREE.Texture} texture  texture chargée par loadGarmentTexture() */
+  /** @param {THREE.Texture} texture  texture de loadGarmentTexture() ou variantTexture(), libérée par son propriétaire */
   setTexture(texture) {
     if (texture === this._texture) return; // même texture : rien à faire
-    if (this._texture) this._texture.dispose(); // libère la mémoire GPU de l'ancienne
     this._texture = texture;
     this.mesh.material.map = texture;
     this.mesh.material.needsUpdate = true;
   }
 
+  /** Libère le maillage et son matériau ; la texture reste à la charge de son propriétaire (TextureCache). */
   dispose() {
-    if (this._texture) this._texture.dispose();
+    this._texture = null;
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
     this.scene.remove(this.mesh);

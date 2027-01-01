@@ -36,6 +36,7 @@ async function init() {
   $('thr').addEventListener('input', () => { $('thr-val').textContent = $('thr').value; });
 }
 
+let shownTexture = null;
 async function selectGarment(id) {
   const g = catalog.garments.find((x) => x.id === id);
   const tex = await loadGarmentTexture(THREE, g.texture, g);
@@ -43,6 +44,8 @@ async function selectGarment(id) {
   skin = prepareSkin(g);
   console.info(`[skin-test] ${g.id} : ${skin.mesh.count} sommets, poids calculés en ${(performance.now() - t0).toFixed(1)} ms`);
   mesh.setTexture(tex);
+  shownTexture?.dispose(); // le maillage ne libère plus ses textures (voir GarmentMesh.setTexture)
+  shownTexture = tex;
   mesh.setGeometry(skin.uv, skin.mesh.index, skin.mesh.part);
   garment = g;
 }

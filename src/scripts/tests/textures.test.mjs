@@ -213,3 +213,52 @@ test('printMask : ombre et pli profond restent du tissu ; un logo noir recoloré
   recolorLab(d, W, H, { L: 60, a: 0, b: -40 }, { keep: m });
   assert.ok(labAt(d, 13 * W + 13)[0] <= 25, `logo noir resté sombre : L = ${labAt(d, 13 * W + 13)[0].toFixed(1)}`);
 });
+
+// ─── Cache des variantes ─────────────────────────────────────────────────────
+import { TextureCache } from '../render/textures.mjs';
+
+/** Fausse texture : compte ses libérations. */
+const fakeTexture = (name) => ({ name, disposed: 0, dispose() { this.disposed++; } });
+
+test('TextureCache : une texture par clé, créée une seule fois', async () => {
+  const cache = new TextureCache();
+  let made = 0;
+  const make = (k) => { made++; return fakeTexture(k); };
+  const [a, b] = await Promise.all([cache.get('rose', make), cache.get('rose', make)]);
+  assert.equal(a, b);
+  assert.equal(await cache.get('rose', make), a);
+  await cache.get('gris', make);
+  assert.equal(made, 2);
+  assert.equal(cache.size, 2);
+});
+
+test('TextureCache : clear() libère chaque texture une fois, puis recrée à la demande', async () => {
+  const cache = new TextureCache();
+  const rose = await cache.get('rose', fakeTexture);
+  const gris = await cache.get('gris', fakeTexture);
+  cache.clear();
+  await Promise.resolve();
+  assert.deepEqual([rose.disposed, gris.disposed], [1, 1]);
+  assert.equal(cache.size, 0);
+  assert.notEqual(await cache.get('rose', fakeTexture), rose);
+});
+
+test('TextureCache : texture terminée après clear() → libérée aussitôt, get() renvoie null', async () => {
+  const cache = new TextureCache();
+  let finish;
+  const late = fakeTexture('lente');
+  const pending = cache.get('rose', () => new Promise((resolve) => { finish = resolve; }));
+  await Promise.resolve();
+  cache.clear();
+  finish(late);
+  assert.equal(await pending, null);
+  assert.equal(late.disposed, 1);
+});
+
+test('TextureCache : une création qui échoue n’est pas gardée', async () => {
+  const cache = new TextureCache();
+  await assert.rejects(cache.get('rose', () => { throw new Error('PNG absent'); }));
+  await Promise.resolve();
+  assert.equal(cache.size, 0);
+  assert.equal((await cache.get('rose', fakeTexture)).name, 'rose');
+});

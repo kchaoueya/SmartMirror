@@ -20,7 +20,7 @@ import { Placement, shoulderRatio, cornersOutside } from './vision/placement.mjs
 
 import { createRenderer, THREE } from './render/renderer.mjs';
 import { GarmentMesh } from './render/garment-mesh.mjs';
-import { loadGarmentTexture, sceneTint } from './render/textures.mjs';
+import { loadGarmentTexture, sceneTint, TextureCache } from './render/textures.mjs';
 
 const INFERENCE_INTERVAL_MS = 66; // ≈ 15 inférences/s, à fixer après les mesures S1
 // Délai avant masquage (F08) : ≈ 7 inférences manquées à 15/s. Plus court, le vêtement clignote au moindre
@@ -82,10 +82,22 @@ let bodyFull = false; // dernière mesure : épaules + hanches fiables et à l'�
 let faceOk = false;   // dernier nez détecté fiable et à l'écran (le flux optique ne suit pas le visage)
 let lastFrame = null; // dimensions de l'affichage (largeur des épaules relative, coins hors de l'image)
 
+// Textures du haut affiché (original puis couleurs), chacune créée une seule fois (textures.TextureCache).
+// Changement de haut : la nouvelle texture est posée AVANT de libérer l'ancien cache (jamais de texture
+// libérée à l'écran) ; une sélection dépassée par un clic plus récent est abandonnée et libérée.
+let garmentTextures = new TextureCache();
+let selecting = 0;
+
 function selectGarment(g) {
-  return loadGarmentTexture(THREE, g.texture, g)
+  const token = ++selecting; // AVANT le retour anticipé : annule aussi un chargement d'un autre haut en cours
+  if (g === shown) return Promise.resolve(); // déjà affiché : rien à recharger
+  const cache = new TextureCache();
+  return cache.get('original', () => loadGarmentTexture(THREE, g.texture, g))
     .then(tex => {
+      if (token !== selecting || !tex) { cache.clear(); return; }
       ctx.garment?.setTexture(tex);
+      garmentTextures.clear();
+      garmentTextures = cache;
       shown = g;
       store.fit = g.fit;
       skin = prepareSkin(g);

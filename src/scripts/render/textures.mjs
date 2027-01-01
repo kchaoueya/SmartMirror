@@ -2,6 +2,8 @@
 
 /**
  * Charge le PNG transparent d'un haut. Limiter la taille (≤ 1024 px) pour la mémoire GPU.
+ * Les pixels nettoyés sont gardés dans texture.userData.pixels (ImageData) : les variantes de couleur
+ * (variantTexture) partent de là, sans recharger ni renettoyer l'image. null si le nettoyage a échoué.
  * @param {string} url
  * @param {{neck?: number[]}} [garment]  entrée du catalogue : encolure à découper (cutNeck)
  * @returns {Promise<THREE.Texture>}
@@ -11,13 +13,14 @@ export async function loadGarmentTexture(THREE, url, { neck = null } = {}) {
   const img = loaded.image;
   // Encolure découpée puis bords nettoyés (defringe), une fois au chargement, sur un canvas ; repli sur l'image brute si impossible.
   let texture = loaded;
+  let pixels = null;
   try {
     const canvas = document.createElement('canvas');
     canvas.width = img.naturalWidth ?? img.width;
     canvas.height = img.naturalHeight ?? img.height;
     const c2d = canvas.getContext('2d', { willReadFrequently: true });
     c2d.drawImage(img, 0, 0);
-    const pixels = c2d.getImageData(0, 0, canvas.width, canvas.height);
+    pixels = c2d.getImageData(0, 0, canvas.width, canvas.height);
     if (neck) cutNeck(pixels.data, canvas.width, canvas.height, neck);
     defringe(pixels.data, canvas.width, canvas.height);
     c2d.putImageData(pixels, 0, 0);
@@ -25,7 +28,77 @@ export async function loadGarmentTexture(THREE, url, { neck = null } = {}) {
     loaded.dispose();
   } catch (e) {
     console.warn('[Texture] bords non nettoyés :', e.message);
+    pixels = null;
   }
+  texture.userData.pixels = pixels;
+  return setupTexture(THREE, texture);
+}
+
+/**
+ * Variante de couleur d'un haut : copie des pixels nettoyés, recoloration Lab (logos protégés par `keep`),
+ * puis nouvelle texture. Coûteux (≈ 50 à 160 ms) : à appeler une seule fois par couleur, via TextureCache.
+ * @param {ImageData} pixels  texture.userData.pixels de la texture d'origine
+ * @param {{L:number, a:number, b:number}} lab  couleur visée
+ * @param {{keep?: Uint8Array|null, detail?: number}} [options]  keep = printMask(…), calculé une fois par haut
+ * @returns {THREE.Texture}
+ */
+export function variantTexture(THREE, pixels, lab, { keep = null, detail = 1 } = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.width = pixels.width;
+  canvas.height = pixels.height;
+  const copy = new ImageData(new Uint8ClampedArray(pixels.data), pixels.width, pixels.height);
+  recolorLab(copy.data, copy.width, copy.height, lab, { keep, detail });
+  canvas.getContext('2d').putImageData(copy, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.userData.pixels = null; // une variante ne sert jamais de point de départ
+  return setupTexture(THREE, texture);
+}
+
+/**
+ * Textures d'UN haut (l'original et ses couleurs), chacune créée une seule fois puis réutilisée.
+ * Le cache est le SEUL propriétaire des textures : GarmentMesh ne les libère pas, clear() les libère toutes
+ * (changement de haut). Une texture qui finit d'être créée APRÈS clear() est libérée aussitôt et get()
+ * renvoie null : un clic rapide sur un autre haut n'affiche jamais une texture périmée.
+ * Une création qui échoue n'est pas gardée : le prochain get() réessaie.
+ */
+export class TextureCache {
+  constructor() {
+    this.entries = new Map();
+    this.generation = 0;
+  }
+
+  /**
+   * @param {string} key  ex. 'original' ou l'id d'une couleur
+   * @param {(key: string) => THREE.Texture|Promise<THREE.Texture>} make  appelée seulement si la clé manque
+   * @returns {Promise<THREE.Texture|null>}
+   */
+  get(key, make) {
+    let p = this.entries.get(key);
+    if (!p) {
+      const generation = this.generation;
+      p = Promise.resolve().then(() => make(key)).then((tex) => {
+        if (generation === this.generation) return tex;
+        tex?.dispose?.(); // cache vidé pendant la création
+        return null;
+      });
+      p.catch(() => { if (this.entries.get(key) === p) this.entries.delete(key); });
+      this.entries.set(key, p);
+    }
+    return p;
+  }
+
+  /** Libère toutes les textures (déjà créées ou en cours de création). */
+  clear() {
+    this.generation++;
+    for (const p of this.entries.values()) p.then((tex) => tex?.dispose?.(), () => {});
+    this.entries.clear();
+  }
+
+  get size() { return this.entries.size; }
+}
+
+/** Réglages communs aux textures de vêtement (couleurs sRGB, mipmaps, filtrage anisotrope). */
+function setupTexture(THREE, texture) {
   texture.colorSpace = THREE.SRGBColorSpace;
   // Netteté : le vêtement est presque toujours RÉDUIT (photo ≈ 650 px, buste de 200 à 400 px à l'écran) et
   // souvent vu en biais (homographie, manches tournées). Mipmaps + filtrage trilinéaire évitent le
