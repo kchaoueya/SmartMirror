@@ -8,10 +8,10 @@
 export const AR_FEATURES = [
   { id: 'webgpu',           role: "Rendu XR par WebGPU (XRGPUBinding) : condition pour recevoir des images XR sans WebGL" },
   { id: 'local',            role: "Espace de référence fixe dans la pièce (position et orientation suivies)" },
-  { id: 'local-floor',      role: "Hauteur du miroir au-dessus du sol, pour viser le sol à la bonne distance" },
-  { id: 'plane-detection',  role: "Sol et murs détectés : vérifier qu'il y a assez de place devant le miroir" },
-  { id: 'hit-test',         role: "Lancer un rayon depuis le viewer pour trouver le sol ou un mur" },
-  { id: 'anchors',          role: "Ancrer un point du monde pour qu'il reste stable quand le suivi se corrige" },
+  { id: 'local-floor',      role: "Hauteur de l'appareil au-dessus du sol réel" },
+  { id: 'plane-detection',  role: "Murs détectés : n'ancrer l'image que sur un vrai mur, pas sur un meuble" },
+  { id: 'hit-test',         role: "Trouver le point du mur visé, où ancrer l'image" },
+  { id: 'anchors',          role: "Garder l'image fixée au mur quand on se déplace" },
   { id: 'light-estimation', role: "Éclairage de la pièce, pour teinter le vêtement" },
   { id: 'depth-sensing',    role: "Carte de profondeur, pour masquer le vêtement derrière un objet" },
   { id: 'camera-access',    role: "Image de la caméra (détection du corps dans la session)" },
@@ -114,10 +114,13 @@ export async function attachWebGPULayer(session, { XRGPUBinding: Binding, gpu, d
   } catch (e) { return { ok: false, reason: `${e.name}: ${e.message}` }; }
 }
 
-/** Efface la couche XR (transparente) : le vêtement reste dessiné par le miroir WebGPU de la page. */
-export function clearXRLayer({ binding, layer, device }, views) {
+/**
+ * Dessine une image de la couche XR : fond transparent, puis `draw` dans chaque vue (un œil = une vue).
+ * @param {(pass:GPURenderPassEncoder, view:object, index:number) => void} [draw]
+ */
+export function renderXRLayer({ binding, layer, device }, views, draw) {
   const encoder = device.createCommandEncoder();
-  for (const view of views) {
+  for (const [i, view] of views.entries()) {
     const sub = binding.getViewSubImage(layer, view);
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
@@ -125,6 +128,7 @@ export function clearXRLayer({ binding, layer, device }, views) {
         loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 },
       }],
     });
+    draw?.(pass, view, i);
     pass.end();
   }
   device.queue.submit([encoder.finish()]);

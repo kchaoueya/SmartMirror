@@ -251,7 +251,8 @@ fieldset legend {
 }
 fieldset[hidden] { display: none; }
 
-/* Espace mesuré par WebXR ; la couche XR de l'émulateur couvre la zone vidéo sans être déformée. */
+/* Essayage WebXR ; la vue XR de l'émulateur couvre la zone vidéo sans être déformée, sous les consignes. */
+#stage .hint, #stage .placement { z-index: 1000; }
 #xr-guide { display: block; margin-bottom: .5rem; color: var(--danger); }
 #xr-guide.ok { color: #15803d; }
 canvas[data-iwer-webgpu-layer] { object-fit: cover !important; }

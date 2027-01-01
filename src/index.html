@@ -39,13 +39,14 @@
 
     <aside id="controls" hidden>
       <fieldset id="xr-panel" hidden>
-        <legend>Espace devant le miroir (WebXR)</legend>
+        <legend>Essayage ancré (WebXR)</legend>
         <output id="xr-guide" role="status"></output>
+        <button id="xr-hang" type="button">Recadrer ici</button>
         <div id="xr-emulator" hidden>
-          <small>Appareil émulé : déplacez le miroir</small>
+          <small>Appareil émulé : déplacez-vous</small>
           <label>Avancer <input id="xr-forward" type="range" min="-1.5" max="1.5" step="0.05" value="0" /></label>
           <label>Hauteur <input id="xr-height" type="range" min="0.8" max="2" step="0.05" value="1.6" /></label>
-          <label>Tourner <input id="xr-yaw" type="range" min="-30" max="30" step="1" value="0" /></label>
+          <label>Tourner <input id="xr-yaw" type="range" min="-90" max="90" step="1" value="0" /></label>
           <label>Pencher <input id="xr-pitch" type="range" min="-30" max="30" step="1" value="0" /></label>
           <label>Incliner <input id="xr-roll" type="range" min="-30" max="30" step="1" value="0" /></label>
           <button id="xr-center" type="button">Recentrer</button>

@@ -52,7 +52,7 @@ smartmirror-ar/
 │  │  ├─ state.mjs, contracts.mjs états de l'application ; formats de données échangés entre modules
 │  │  ├─ vision/                  caméra, MoveNet, OpenCV.js : repères, suivi, filtres, homographie, manches, placement
 │  │  ├─ render/                  Three.js / WebGPU : rendu, maillage du vêtement (ombrage de volume 2.5D), textures
-│  │  ├─ xr/                      WebXR Device API : session (webgpu requis), XRGPUBinding, pose, espace devant le miroir (hit-test, ancres, plans) ; appareil émulé (`?xr=emulateur`)
+│  │  ├─ xr/                      WebXR Device API : session (webgpu requis), XRGPUBinding, image ancrée au mur (hit-test, ancres, plans, shader WGSL) ; appareil émulé (`?xr=emulateur`)
 │  │  ├─ ui/, metrics/            interface, diagnostic, PWA ; mesures de stabilité
 │  │  ├─ pages-tests/             scripts des pages de src/pages/tests/
 │  │  └─ tests/                   tests automatiques (npm test)
@@ -89,7 +89,7 @@ MoveNet **détecte** les repères, OpenCV.js **calcule et suit**, Three.js/WebGP
 | Manches | `vision/skinning.mjs` | skinning 2D : les manches suivent les bras |
 | Affichage | `vision/placement.mjs` | « Placez-vous », compte à rebours, masquage si trop près |
 | Rendu | `render/` | maillage texturé WebGPU par-dessus la vidéo |
-| WebXR | `xr/` | inclinaison du miroir (pose) ; hauteur du miroir et place disponible devant lui |
+| WebXR | `xr/` | session immersive : webcam et vêtement dessinés en WGSL dans la couche XR, image ancrée au mur |
 
 ## Organisation de l'équipe
 

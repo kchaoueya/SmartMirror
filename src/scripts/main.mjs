@@ -118,7 +118,7 @@ async function boot() {
   const [cv, detector, gfx, catalog] = await Promise.allSettled([
     loadOpenCV(),
     createPoseDetector(),
-    createRenderer(document.getElementById('render-canvas')),
+    createRenderer(document.getElementById('render-canvas'), video),
     loadCatalog(),
   ]);
   if (cv.status === 'fulfilled') {
@@ -154,7 +154,7 @@ async function boot() {
     }
   } else errors.push(catalog.reason.message);
 
-  bindXRPanel(xrEmulator);
+  bindXRPanel({ onHang: () => ctx.gfx?.reframe(), emulator: xrEmulator });
 
   if (errors.length) console.warn('Modules non prêts :\n- ' + errors.join('\n- '));
   setState(AppState.READY, errors.length ? { message: `Prêt (${errors.length} module(s) à implémenter, voir console)` } : {});
@@ -202,7 +202,7 @@ async function start() {
     const xrStarted = await ctx.gfx.startXRSession((roll, pitch) => {
       xrTilt.roll = roll;
       xrTilt.pitch = pitch;
-    }, { immersive: xrEmulated });
+    }, { immersive: xrEmulated, onFrame: () => step(performance.now()) });
     if (!xrStarted) console.warn('[XR] Session non démarrée — rendu sans WebXR');
   }
 
@@ -226,7 +226,11 @@ function stop() {
 
 function loop(now) {
   loopId = requestAnimationFrame(loop);
+  if (!ctx.gfx?.xrDriving()) step(now); // session XR immersive : c'est la boucle XR qui appelle step
+}
 
+/** Une image de l'application : repères → suivi → vêtement. Appelée par la page, ou par la session XR immersive. */
+function step(now) {
   // 1. Repères (Salma) : détection MoveNet à cadence réduite, flux optique entre deux inférences (S4).
   // level : 'full' (4 repères fiables), 'shoulders' (mode dégradé, S5) ou 'none'.
   let raw = null;
@@ -346,7 +350,7 @@ function xrLine() {
   if (!x.active) return `\nWebXR : ${x.note || 'aucune session'}`;
   return `\nWebXR${xrEmulated ? ' (appareil émulé)' : ''} : ${x.mode}, webgpu ${x.webgpuLayer ? 'actif' : 'non accordé'}, ${x.frames} images XR`
     + (x.mode === 'immersive-ar' ? `, hit-test ${x.hitResults}, ancres ${x.anchors}${x.anchorDistance != null ? ` (${x.anchorDistance.toFixed(2)} m)` : ''}`
-      + `\n  hauteur ${x.height?.toFixed(2) ?? '—'} m, plans ${x.planes}, mur ${x.wallDistance?.toFixed(2) ?? '—'} m\n  features : ${x.features.join(', ')}` : '')
+      + `\n  hauteur ${x.height?.toFixed(2) ?? '—'} m, plans ${x.planes}\n  features : ${x.features.join(', ')}` : '')
     + (x.note ? `\n  ${x.note}` : '');
 }
 

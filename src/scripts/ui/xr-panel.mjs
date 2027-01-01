@@ -1,10 +1,15 @@
-// Panneau « Espace devant le miroir (WebXR) » : consigne mesurée par la session et,
+// Panneau « Essayage ancré (WebXR) » : consigne mesurée par la session, bouton pour recadrer l'image et,
 // avec ?xr=emulateur, réglages pour déplacer l'appareil émulé (sur un vrai appareil, c'est l'utilisateur qui bouge).
 const $ = (id) => document.getElementById(id);
 const MOVES = ['forward', 'height', 'yaw', 'pitch', 'roll'];
 
-/** @param {{move(pose:object):void}|null} emulator  appareil émulé, null sur un vrai appareil */
-export function bindXRPanel(emulator) {
+/**
+ * @param {object} o
+ * @param {() => void} o.onHang  ancrer l'image sur le mur visé
+ * @param {{move(pose:object):void}|null} o.emulator  appareil émulé, null sur un vrai appareil
+ */
+export function bindXRPanel({ onHang, emulator }) {
+  $('xr-hang').addEventListener('click', onHang);
   const sliders = MOVES.map((id) => $(`xr-${id}`));
   const apply = () => emulator.move(Object.fromEntries(MOVES.map((id, i) => [id, +sliders[i].value])));
   $('xr-emulator').hidden = !emulator;

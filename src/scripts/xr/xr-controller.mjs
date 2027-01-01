@@ -1,16 +1,17 @@
 // Contrôleur WebXR du miroir : ouvre la session, la relie à WebGPU et exploite ses features à chaque image XR.
 //  - Session « inline » (par défaut) : pose du viewer → compensation de l'inclinaison du miroir.
-//  - Session « immersive-ar » : en plus, mesure de l'espace devant le miroir (rien n'est dessiné sur la vidéo) :
-//      local-floor      hauteur du miroir → direction du rayon qui vise le sol à 2 m ;
-//      hit-test         point du sol touché par ce rayon ;
-//      anchors          ce point reste fixé à la pièce : sa distance suit les déplacements du miroir ;
-//      plane-detection  distance du mur d'en face : y a-t-il assez de place ?
+//  - Session « immersive-ar » : l'essayage (webcam + vêtement) est dessiné dans la couche XR, ancré à un mur :
+//      hit-test         point du mur visé ;
+//      plane-detection  seuls les vrais murs détectés sont acceptés, pas les meubles ;
+//      anchors          l'image y reste fixée quand on se déplace ;
+//      local-floor      hauteur de l'appareil au-dessus du sol ;
+//      webgpu           dessin dans la couche de projection (XRGPUBinding), avec les matrices de chaque vue.
+//    La boucle XR pilote alors toute l'application (onFrame) : sur un vrai appareil, celle de la page s'arrête.
 // « webgpu » est demandé en feature REQUISE : c'est la condition pour que le navigateur livre des images XR sans WebGL.
 // Aucun XRWebGLLayer n'est jamais créé. Si l'appareil refuse, le miroir continue sans données XR.
-import { openBestSession, attachWebGPULayer, clearXRLayer, tiltFromQuaternion } from './xr-features.mjs';
-import { floorAim, floorDistance, isFloor, spaceGuide, wallAhead } from './xr-space.mjs';
-
-const DEFAULT_HEIGHT = 1.4; // m : hauteur supposée du miroir sans « local-floor »
+import { openBestSession, attachWebGPULayer, renderXRLayer, tiltFromQuaternion } from './xr-features.mjs';
+import { createMirrorPanel } from './xr-mirror.mjs';
+import { faceViewer, fillView, floorDistance, multiply4, onDetectedWall, viewGuide } from './xr-space.mjs';
 
 /**
  * @param {object} opts
@@ -20,14 +21,18 @@ const DEFAULT_HEIGHT = 1.4; // m : hauteur supposée du miroir sans « local-flo
  * @param {Function} [opts.Binding]  XRGPUBinding
  * @param {object} [opts.gpu]  navigator.gpu
  * @param {object} [opts.device]  GPUDevice du miroir, partagé avec la couche XR (un seul appareil GPU)
- * @param {Function} [opts.Ray]  XRRay (direction du hit-test)
+ * @param {() => void} [opts.onFrame]  étape de l'application, appelée à chaque image d'une session immersive
+ * @param {() => {video:HTMLVideoElement, garment:GPUTexture, aspect:number}|null} [opts.source]  contenu du miroir
+ * @param {Function} [opts.makePanel]  createMirrorPanel (remplaçable dans les tests)
  */
 export function createXRController({ onTilt, onStatus, xr = globalThis.navigator?.xr, Binding = globalThis.XRGPUBinding, gpu = globalThis.navigator?.gpu, device,
-  Ray = globalThis.XRRay } = {}) {
+  onFrame, source, makePanel = createMirrorPanel } = {}) {
   let session = null;
   let token = 0;   // invalide la boucle d'une session précédente
+  let wantHang = false; // ancrer (ou recadrer) l'image dès qu'un mur est visé
+  let lastDraw = -Infinity;
   const status = () => ({ active: false, mode: null, webgpuRequis: false, webgpuLayer: false, frames: 0, poseNull: 0,
-    hitResults: 0, anchors: 0, anchorDistance: null, planes: 0, wallDistance: null, height: null,
+    hitResults: 0, anchors: 0, anchorDistance: null, planes: 0, height: null,
     tracked: true, visibility: 'visible', guide: null, features: [], note: '' });
   let st = status();
   const emit = () => onStatus?.({ ...st });
@@ -36,6 +41,9 @@ export function createXRController({ onTilt, onStatus, xr = globalThis.navigator
     const s = session; session = null; token++;
     if (s) await s.end().catch(() => {});
   }
+
+  /** Recadre l'image sur le mur visé à la prochaine image XR. */
+  function hang() { wantHang = true; }
 
   /**
    * @param {{immersive?:boolean}} [opts]  immersive : tente immersive-ar (clic de l'utilisateur requis)
@@ -62,44 +70,50 @@ export function createXRController({ onTilt, onStatus, xr = globalThis.navigator
     const space = await session.requestReferenceSpace(ar ? 'local' : 'viewer').catch(() => null);
     const floor = ar && has('local-floor') ? await session.requestReferenceSpace('local-floor').catch(() => null) : null;
     const viewer = ar && has('hit-test') ? await session.requestReferenceSpace('viewer').catch(() => null) : null;
-    // Rayon de hit-test : redemandé quand la hauteur du miroir change, pour viser toujours le sol à 2 m.
-    let hitSource = null, hitHeight = null, hitBusy = false;
-    function aim(height) {
-      if (!viewer || hitBusy || (hitHeight !== null && Math.abs(height - hitHeight) < 0.1)) return;
-      hitBusy = true; hitHeight = height;
-      const offsetRay = Ray ? new Ray({ x: 0, y: 0, z: 0, w: 1 }, { ...floorAim(height), w: 0 }) : undefined;
-      session.requestHitTestSource({ space: viewer, ...(offsetRay && { offsetRay }) }).then(
-        (s) => { if (token !== my) return s.cancel?.(); hitSource?.cancel?.(); hitSource = s; },
-        (e) => { st.note += ` hit-test : ${e.name}`; },
-      ).finally(() => { hitBusy = false; });
+    let hitSource = null, panel = null;
+    if (viewer) {
+      try { hitSource = await session.requestHitTestSource({ space: viewer }); } // rayon : droit devant
+      catch (e) { st.note += ` hit-test : ${e.name}`; }
     }
+    if (ar && layer.ok && source) {
+      // Les images du miroir sont sur le GPUDevice de Three.js : la couche XR doit utiliser le même.
+      if (device && layer.device !== device) st.note += ' miroir XR : appareil GPU non partagé';
+      else {
+        try { panel = makePanel(layer.device, layer.binding.getPreferredColorFormat()); }
+        catch (e) { st.note += ` miroir XR : ${e.message}`; }
+      }
+    }
+    let anchor = null, anchoring = false, place = null, view0 = null; // place : point d'ancrage ; view0 : image par rapport à lui
+    wantHang = ar;
 
-    let anchor = null, anchoring = false;
-
-    function measureSpace(frame, pose) {
-      st.height = floor ? frame.getViewerPose(floor)?.transform.position.y ?? st.height : null;
-      aim(st.height > 0.3 ? st.height : DEFAULT_HEIGHT);
-
+    function updatePlace(frame, pose) {
       const hits = hitSource ? frame.getHitTestResults(hitSource) : [];
       st.hitResults += hits.length;
-      if (!anchor && !anchoring && has('anchors') && st.visibility === 'visible') {
-        const hit = hits.find((h) => { const p = h.getPose(space)?.transform; return p && isFloor(p.matrix); }); // ni mur ni table
-        if (hit) {
-          anchoring = true;
-          hit.createAnchor().then((a) => { anchor = a; st.anchors++; }, () => {}).finally(() => { anchoring = false; });
+      if (wantHang && !anchoring && st.visibility === 'visible') {
+        const planes = wallPlanes(frame);
+        for (const hit of hits) {
+          const m = hit.getPose(space)?.transform.matrix;
+          if (!m || !onDetectedWall(m, planes)) continue; // ni sol, ni plafond, ni meuble
+          wantHang = false;
+          place = m;
+          view0 = faceViewer(m, pose.transform.matrix);
+          if (has('anchors') && hit.createAnchor) {
+            anchoring = true;
+            hit.createAnchor().then((a) => { anchor?.delete?.(); anchor = a; st.anchors++; }, () => { anchor?.delete?.(); anchor = null; }).finally(() => { anchoring = false; });
+          }
+          break;
         }
       }
-      if (anchor && frame.trackedAnchors?.has(anchor)) {
-        const p = frame.getPose(anchor.anchorSpace, space)?.transform.position;
-        if (p) st.anchorDistance = floorDistance(p, pose.transform.position);
-      }
+      // L'ancre suit les corrections de l'appareil : sa pose remplace celle du hit-test.
+      if (anchor && !anchoring && frame.trackedAnchors?.has(anchor)) place = frame.getPose(anchor.anchorSpace, space)?.transform.matrix ?? place;
+    }
 
-      if (has('plane-detection') && frame.detectedPlanes) {
-        st.planes = frame.detectedPlanes.size;
-        const walls = [...frame.detectedPlanes].map((pl) => frame.getPose(pl.planeSpace, space)?.transform.matrix)
-          .map((m) => (m ? wallAhead(pose.transform.matrix, m) : null)).filter((d) => d !== null);
-        st.wallDistance = walls.length ? Math.min(...walls) : null;
-      }
+    /** Contour des plans détectés, dans l'espace de la session. */
+    function wallPlanes(frame) {
+      if (!has('plane-detection') || !frame.detectedPlanes) return [];
+      st.planes = frame.detectedPlanes.size;
+      return [...frame.detectedPlanes].map((p) => ({ matrix: frame.getPose(p.planeSpace, space)?.transform.matrix, polygon: p.polygon }))
+        .filter((p) => p.matrix);
     }
 
     const loop = (_t, frame) => {
@@ -108,22 +122,42 @@ export function createXRController({ onTilt, onStatus, xr = globalThis.navigator
       st.frames++;
       const pose = space && frame.getViewerPose(space);
       st.tracked = Boolean(pose);
+      let draw;
       if (!pose) st.poseNull++;
-      else {
+      else if (!ar) {
         const t = tiltFromQuaternion(pose.transform.orientation);
         onTilt?.(t.roll, t.pitch);
-        if (ar) measureSpace(frame, pose);
+      } else {
+        st.height = floor ? frame.getViewerPose(floor)?.transform.position.y ?? st.height : null;
+        updatePlace(frame, pose);
       }
-      if (ar) st.guide = spaceGuide({ wall: st.wallDistance, tracked: st.tracked });
+      if (ar && panel) {
+        onFrame?.();
+        const content = source();
+        if (pose && place && content && panel.update(content)) {
+          const model = multiply4(place, view0.local);
+          const [x, y, z] = model.subarray(12);
+          st.anchorDistance = floorDistance({ x, y, z }, pose.transform.position);
+          draw = (pass, view, i) => panel.draw(pass, view, i, { model, ...fillView(view.projectionMatrix, content.aspect, view0.distance) });
+        }
+        lastDraw = performance.now();
+      }
+      if (ar) st.guide = viewGuide({ distance: st.anchorDistance, tracked: st.tracked });
       if (pose && layer.ok) {
-        try { clearXRLayer(layer, pose.views); } catch (e) { st.note = `rendu XR : ${e.message}`; layer.ok = false; st.webgpuLayer = false; }
+        try { renderXRLayer(layer, pose.views, draw); } catch (e) { st.note = `rendu XR : ${e.message}`; layer.ok = false; st.webgpuLayer = false; panel = null; }
       }
       if (st.frames % 15 === 1) emit();
     };
+    session.addEventListener?.('end', () => { panel?.destroy?.(); panel = null; });
     session.requestAnimationFrame(loop);
     emit();
     return true;
   }
 
-  return { start, end, get status() { return { ...st }; } };
+  return {
+    start, end, hang,
+    /** La session immersive affiche-t-elle le miroir en ce moment ? (sinon la page reprend la main) */
+    get driving() { return Boolean(session) && performance.now() - lastDraw < 500; },
+    get status() { return { ...st }; },
+  };
 }
