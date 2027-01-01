@@ -227,6 +227,17 @@ export function srgbToLab(r, g, b) {
 }
 
 /**
+ * Couleur du catalogue '#rrggbb' → cible Lab de recolorLab.
+ * @param {string} hex
+ * @returns {{L:number, a:number, b:number}}
+ */
+export function hexToLab(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const [L, a, b] = srgbToLab((n >> 16) & 255, (n >> 8) & 255, n & 255);
+  return { L, a, b };
+}
+
+/**
  * CIELab → sRGB 8 bits. Une couleur hors du gamut sRGB est ramenée dans [0, 255] canal par canal.
  * @returns {number[]} [r, g, b]
  */
