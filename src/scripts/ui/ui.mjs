@@ -74,6 +74,88 @@ export function buildCatalog(garments, onSelect) {
 }
 
 /**
+ * Couleur lisible (noir ou blanc) sur une pastille : celle qui contraste le plus (luminance relative WCAG).
+ * @param {string} hex  '#rrggbb'
+ * @returns {'#000'|'#fff'}
+ */
+export function readableOn(hex) {
+  const lin = (i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  const Y = 0.2126 * lin(1) + 0.7152 * lin(3) + 0.0722 * lin(5);
+  // Contraste avec le noir (Y + 0,05) / 0,05, avec le blanc 1,05 / (Y + 0,05) : égaux pour Y ≈ 0,179.
+  return Y > 0.179 ? '#000' : '#fff';
+}
+
+/**
+ * Navigation au clavier dans un groupe de boutons radio (flèches, Début, Fin), en boucle.
+ * @returns {number|null}  nouvel indice, null si la touche ne concerne pas le groupe
+ */
+export function radioKeyIndex(current, key, count) {
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (current + 1) % count;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (current - 1 + count) % count;
+  if (key === 'Home') return 0;
+  if (key === 'End') return count - 1;
+  return null;
+}
+
+/**
+ * Pastilles de couleur du haut affiché (F06), groupe radio accessible : une seule couleur choisie, Tab entre
+ * dans le groupe sur la couleur choisie, les flèches passent d'une couleur à l'autre (et la choisissent).
+ * Choix visible sans dépendre de la couleur : anneau + coche. « Origine » = photo du produit.
+ * Section masquée si le haut n'a pas de couleur.
+ * @param {{name:string, texture:string, thumb?:string, colors:{id:string, name:string, hex:string}[]}} garment
+ * @param {string} selectedId  'original' ou l'id d'une couleur
+ * @param {(colorId: string) => void} onSelect
+ */
+export function buildColors(garment, selectedId, onSelect) {
+  const root = $('colors');
+  const choices = [{ id: 'original', name: 'Origine', hex: null }, ...(garment.colors ?? [])];
+  const visible = choices.length > 1;
+  root.hidden = !visible;
+  $('colors-title').hidden = !visible;
+  root.replaceChildren();
+  if (!visible) return;
+  root.setAttribute('role', 'radiogroup');
+  root.setAttribute('aria-label', `Couleur du vêtement ${garment.name}`);
+  const buttons = choices.map((c) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'swatch';
+    b.dataset.id = c.id;
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-label', c.name);
+    b.title = c.name;
+    if (c.hex) {
+      b.style.background = c.hex;
+      b.style.color = readableOn(c.hex);
+    } else {
+      b.classList.add('swatch-original');
+      b.style.backgroundImage = `url("${garment.thumb ?? garment.texture}")`;
+    }
+    b.addEventListener('click', () => { select(c.id); onSelect(c.id); });
+    b.addEventListener('keydown', (e) => {
+      const next = radioKeyIndex(choices.findIndex((x) => x.id === c.id), e.key, choices.length);
+      if (next === null) return;
+      e.preventDefault();
+      buttons[next].focus();
+      buttons[next].click();
+    });
+    return b;
+  });
+  function select(id) {
+    for (const b of buttons) {
+      const on = b.dataset.id === id;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1; // « tabindex itinérant » : un seul arrêt de Tab pour tout le groupe
+    }
+  }
+  root.append(...buttons);
+  select(choices.some((c) => c.id === selectedId) ? selectedId : 'original');
+}
+
+/**
  * Branche les commandes. Les callbacks sont fournis par main.js.
  */
 export function bindControls({ onStart, onStop, onAdjust, onReset, onDiagnostic, onRecord, onExport }) {
