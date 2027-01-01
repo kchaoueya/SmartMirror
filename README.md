@@ -39,10 +39,10 @@ de certificat). OpenCV.js et MoveNet sont fournis dans le dépôt : aucun télé
 smartmirror-ar/
 ├─ .github/workflows/ci-cd.yml    intégration continue : tests, build, déploiement Netlify
 ├─ docs/                          cahier des charges, planning, formalisation du pipeline de vision
-├─ tools/                         scripts Python de préparation des photos de vêtements (hors site)
+├─ tools/                         préparation des photos (Python) ; sécurité du build : en-têtes HTTP, OpenCV.js sans eval
 ├─ src/                           LE SITE (racine servie par Vite)
 │  ├─ index.html                  le miroir d'essayage
-│  ├─ styles/styles.css           styles du miroir
+│  ├─ styles/                     styles.css (miroir), fonts.css (polices du site)
 │  ├─ sw.mjs                      Service Worker (fonctionnement hors ligne, PWA)
 │  ├─ manifest.webmanifest        manifeste PWA (nom, icônes)
 │  ├─ pages/                      boutique : home, info, cart, checkout, merci
@@ -53,14 +53,16 @@ smartmirror-ar/
 │  │  ├─ vision/                  caméra, MoveNet, OpenCV.js : repères, suivi, filtres, homographie, manches, placement
 │  │  ├─ render/                  Three.js / WebGPU : rendu, maillage du vêtement (ombrage de volume 2.5D), textures
 │  │  ├─ xr/                      WebXR Device API : session (webgpu requis), XRGPUBinding, image ancrée au mur (hit-test, ancres, plans, shader WGSL) ; appareil émulé (`?xr=emulateur`)
+│  │  ├─ pages/                   scripts des pages de la boutique (la CSP interdit le code dans le HTML)
 │  │  ├─ ui/, metrics/            interface, diagnostic, PWA ; mesures de stabilité
 │  │  ├─ pages-tests/             scripts des pages de src/pages/tests/
 │  │  └─ tests/                   tests automatiques (npm test)
 │  └─ assets/
 │     ├─ icons/                   icônes de l'application
+│     ├─ fonts/                   DM Sans et Playfair Display, servies en local (licence OFL)
 │     ├─ garments/                vêtements : catalog.json, PNG détourés, vitonhd/, sources/ (originaux, non publiés)
 │     └─ lib/                     OpenCV.js et MoveNet (modèle), servis en local pour le hors ligne
-├─ netlify.toml                   configuration Netlify (redirections, en-têtes HTTP)
+├─ netlify.toml                   configuration Netlify (redirections, en-têtes de sécurité dont la CSP)
 ├─ vite.config.mjs                configuration de Vite (racine src/, pages, fichiers servis tels quels)
 └─ package.json                   dépendances et commandes npm
 ```
@@ -119,7 +121,7 @@ Le site est déployé sur **Netlify** via GitHub Actions ([`.github/workflows/ci
 | @tensorflow/tfjs-core, tfjs-converter, tfjs-backend-webgpu | 4.22.0 |
 | iwer (développement : appareil WebXR émulé) | 2.10.0 |
 | OpenCV.js | 4.13.0 (copie locale `src/assets/lib/opencv.js`) |
-| vite | 8.3.5 |
+| vite | 8.4.6 |
 | Node.js (CI, Netlify) | 26.13.1 |
 | Système de la CI | Ubuntu 26.04 LTS (`runs-on: ubuntu-26.04`) |
 

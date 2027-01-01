@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
-import { existsSync, readFileSync, statSync, createReadStream, cpSync, copyFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, statSync, createReadStream, cpSync, copyFileSync } from 'node:fs';
 import { resolve, join, extname, sep } from 'node:path';
+import { opencvWithoutEval } from './tools/opencv-sans-eval.mjs';
+import { siteHeaders } from './tools/site-headers.mjs';
 
 // localhost est un contexte sécurisé : caméra, WebGPU, WebXR et Service Worker fonctionnent sans HTTPS.
 // Pour ouvrir le projet depuis un AUTRE appareil (téléphone, autre PC du réseau) il faut HTTPS :
@@ -38,7 +40,9 @@ const TYPES = {
 function staticFiles() {
   const isStatic = (rel) => STATIC.some((p) => rel === p || rel.startsWith(p + '/'))
     && !NOT_PUBLISHED.some((p) => rel.split('/').join(sep).startsWith(p));
-  let outDir;
+  const OPENCV = 'assets/lib/opencv.js'; // servi sans « new Function » : voir tools/opencv-sans-eval.mjs
+  const opencv = () => opencvWithoutEval(readFileSync(join(ROOT, OPENCV), 'utf8'));
+  let outDir, opencvDev;
   return {
     name: 'smartmirror-static-files',
     configResolved(config) { outDir = config.build.outDir; },
@@ -50,6 +54,7 @@ function staticFiles() {
         if (!isStatic(rel) || !file.startsWith(ROOT) || !existsSync(file) || !statSync(file).isFile()) return next();
         res.setHeader('Content-Type', TYPES[extname(file)] ?? 'application/octet-stream');
         if (rel === 'sw.mjs') res.setHeader('Cache-Control', 'no-cache');
+        if (rel === OPENCV) return res.end(opencvDev ??= opencv());
         createReadStream(file).pipe(res);
       });
     },
@@ -61,6 +66,7 @@ function staticFiles() {
         if (statSync(from).isFile()) copyFileSync(from, to);
         else cpSync(from, to, { recursive: true, filter: (src) => !NOT_PUBLISHED.some((x) => src.startsWith(join(ROOT, x))) });
       }
+      writeFileSync(join(outDir, OPENCV), opencv());
     },
   };
 }
@@ -101,7 +107,7 @@ export default defineConfig(async ({ mode }) => {
     plugins,
     optimizeDeps: { exclude: ['iwer'] }, // sinon Vite le prépare sans passer par iwerWebGPUOnly
     server: { host: true, port: 5173, https },
-    preview: { host: true, port: 4173, https },
+    preview: { host: true, port: 4173, https, headers: siteHeaders(readFileSync('netlify.toml', 'utf8')) },
     build: {
       target: 'es2022',
       outDir: resolve('dist'),

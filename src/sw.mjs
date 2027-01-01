@@ -6,7 +6,8 @@
 // Changer ce numéro à chaque modification de sw.mjs ou du catalogue : l'ancien cache sera supprimé.
 // v5 : réorganisation du projet (icônes sous /assets/icons, manifest.webmanifest).
 // v7 : couleurs des hauts dans le catalogue (F06) et MoveNet à la place de MediaPipe.
-const CACHE_VERSION = 'v7';
+// v8 : polices servies par le site, scripts des pages séparés.
+const CACHE_VERSION = 'v8';
 const CACHE_NAME = `smartmirror-${CACHE_VERSION}`;
 
 // « Coquille » de l'application : fichiers indispensables, téléchargés dès l'installation.
@@ -30,6 +31,9 @@ self.addEventListener('install', (event) => {
     const html = await (await cache.match('/')).text();
     const built = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
     await cache.addAll(built);
+    // Polices : leurs adresses sont dans les fichiers CSS.
+    const css = await Promise.all(built.filter((u) => u.endsWith('.css')).map(async (u) => (await cache.match(u)).text()));
+    await cache.addAll([...new Set(css.flatMap((t) => [...t.matchAll(/url\(["']?(\/assets\/[^)"']+\.woff2)/g)].map((m) => m[1])))]);
 
     // Textures listées dans le catalogue : facultatives (une texture absente ne bloque pas l'installation).
     const catalog = await (await cache.match('/assets/garments/catalog.json')).json();
