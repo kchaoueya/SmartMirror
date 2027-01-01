@@ -172,13 +172,32 @@ const isUnit = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n
 const isSkeleton = (s) => s && typeof s === 'object'
   && SKELETON_JOINTS.every((k) => Array.isArray(s[k]) && s[k].length === 2 && s[k].every(isUnit));
 const isPos = (n) => typeof n === 'number' && Number.isFinite(n) && n > 0;
+
+/**
+ * Couleurs d'un haut (F06) : [{ id, name, hex: '#rrggbb' }]. hex = couleur TYPIQUE du tissu recoloré
+ * (textures.recolorLab vise sa clarté et sa teinte) et couleur de la pastille. 'original' est réservé à la
+ * photo d'origine. Une couleur mal décrite est écartée (avertissement) ; le haut reste utilisable.
+ * @returns {{id:string, name:string, hex:string}[]}
+ */
+function validColors(colors, where, warnings) {
+  if (colors === undefined) return [];
+  if (!Array.isArray(colors)) { warnings.push(`${where} : colors doit être une liste, ignoré`); return []; }
+  const ids = new Set(['original']);
+  return colors.filter((c, k) => {
+    const ok = c && typeof c.id === 'string' && c.id && !ids.has(c.id) && typeof c.name === 'string' && c.name
+      && typeof c.hex === 'string' && /^#[0-9a-f]{6}$/i.test(c.hex);
+    if (!ok) warnings.push(`${where} : couleur n°${k + 1} ignorée ({ id unique, name, hex: '#rrggbb' })`);
+    else ids.add(c.id);
+    return ok;
+  });
+}
 const isNonNeg = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 
 /**
  * Schéma de catalog.json (fonction pure, testée dans tests/catalog.test.mjs) :
  *   { version: number, garments: [{ id, name, texture, size?: [w, h], fit: {ks, kh, dc, db}, anchors?: [[x, y] ×4],
  *     sleeves?: [[x, y] ×2], category?: string, skeleton?: { shoulderL: [u, v], … 8 articulations },
- *     colors?: [...] }] }
+ *     colors?: [{ id, name, hex: '#rrggbb' }], recolorDetail?: number }] }
  * @returns {{catalog: {version:number, garments:object[]}, warnings: string[]}}
  * @throws si le catalogue n'a aucun vêtement utilisable
  */
@@ -213,7 +232,13 @@ export function validateCatalog(json) {
     if (g?.category !== undefined && (typeof g.category !== 'string' || !g.category)) problems.push('category invalide');
     if (problems.length) { warnings.push(`${where} ignoré : ${problems.join(', ')}`); return; }
     seen.add(g.id);
-    const garment = { ...g, size, colors: Array.isArray(g.colors) ? g.colors : [] };
+    const garment = { ...g, size, colors: validColors(g.colors, where, warnings) };
+    // recolorDetail (facultatif) : écarts de clarté gardés par la recoloration (textures.recolorLab, detail) ;
+    // > 1 pour un tissu très sombre, dont les plis seraient presque effacés. Mal formé : 1.
+    if (g.recolorDetail !== undefined && !(isPos(g.recolorDetail) && g.recolorDetail <= 4)) {
+      warnings.push(`${where} : recolorDetail invalide (nombre de 0 à 4), 1 utilisé`);
+      delete garment.recolorDetail;
+    }
     // skeleton (facultatif, skinning des manches) : 8 articulations [u, v] dans [0, 1]. Invalide : le
     // vêtement reste utilisable avec le squelette par défaut (avertissement seulement).
     if (g.skeleton !== undefined && !isSkeleton(g.skeleton)) {
