@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import { createXRController } from '../xr/xr-controller.mjs';
 
 // Objets simulés : une session dont on déclenche les images à la main.
-function world({ webgpu = true, mode = 'inline', features = [] } = {}) {
+function world({ webgpu = true, mode = 'inline', features = [], hitNormalY = 1 } = {}) {
   const cbs = [];
   const submitted = [];
   const anchorSpace = {};
   const anchor = { anchorSpace };
-  const hit = { createAnchor: async () => anchor };
+  const at = (x, y, z, ny = 1) => ({ position: { x, y, z }, matrix: [1, 0, 0, 0, 0, ny, 1 - ny, 0, 0, 0, 1, 0, x, y, z, 1] });
+  const hit = { createAnchor: async () => anchor, getPose: () => ({ transform: at(0, 0, -2, hitNormalY) }) };
   const session = {
     enabledFeatures: [...features, ...(webgpu ? ['webgpu'] : []), 'viewer'],
+    visibilityState: 'visible',
     addEventListener() {},
     updateRenderState() {},
     requestReferenceSpace: async (t) => ({ t }),
@@ -33,10 +35,10 @@ function world({ webgpu = true, mode = 'inline', features = [] } = {}) {
   const device = { createCommandEncoder: () => ({ beginRenderPass: () => ({ end() {} }), finish: () => ({}) }), queue: { submit: (x) => submitted.push(x) } };
   const gpu = { requestAdapter: async () => ({ requestDevice: async () => device }) };
   const frame = (tracked = false) => ({
-    getViewerPose: () => ({ transform: { orientation: { x: 0, y: 0, z: 0, w: 1 }, position: { x: 0, y: 0, z: 0 } }, views: [{}] }),
+    getViewerPose: () => ({ transform: { orientation: { x: 0, y: 0, z: 0, w: 1 }, position: { x: 0, y: 1.5, z: 0 }, matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1.5, 0, 1] }, views: [{}] }),
     getHitTestResults: () => [hit],
     trackedAnchors: { has: () => tracked },
-    getPose: () => ({ transform: { position: { x: 0, y: -1.2, z: -0.5 } } }),
+    getPose: () => ({ transform: at(0, -1.2, -0.5) }),
   });
   const tick = (f) => { const c = cbs.splice(0); c.forEach((cb) => cb(0, f)); };
   return { xr, gpu, Binding, frame, tick, submitted, cbs };
@@ -70,12 +72,25 @@ test('immersive-ar : hit-test, ancre créée, puis distance viewer → ancre sui
   const ctl = createXRController({ xr: w.xr, gpu: w.gpu, Binding: w.Binding });
   assert.equal(await ctl.start({ immersive: true }), true);
   assert.equal(ctl.status.mode, 'immersive-ar');
+  w.tick(w.frame());                                   // hauteur connue : la source de hit-test est demandée
+  await new Promise((r) => setTimeout(r, 0));
   w.tick(w.frame());
   await new Promise((r) => setTimeout(r, 0));          // la promesse createAnchor se résout
   assert.equal(ctl.status.hitResults >= 1, true);
   assert.equal(ctl.status.anchors, 1);
   w.tick(w.frame(true));
-  assert.ok(Math.abs(ctl.status.anchorDistance - Math.hypot(1.2, 0.5)) < 1e-9);
+  assert.ok(Math.abs(ctl.status.anchorDistance - 0.5) < 1e-9);   // distance au sol, hauteur exclue
+});
+
+test('une seule ancre, et jamais sur un mur', async () => {
+  for (const [hitNormalY, anchors] of [[1, 1], [0, 0]]) {
+    const w = world({ webgpu: true, mode: 'immersive-ar', features: ['hit-test', 'anchors'], hitNormalY });
+    const ctl = createXRController({ xr: w.xr, gpu: w.gpu, Binding: w.Binding });
+    await ctl.start({ immersive: true });
+    for (let i = 0; i < 4; i++) { w.tick(w.frame()); await new Promise((r) => setTimeout(r, 0)); }
+    assert.ok(ctl.status.hitResults > 0);
+    assert.equal(ctl.status.anchors, anchors);
+  }
 });
 
 test('le miroir (inline) ne tente jamais immersive-ar', async () => {

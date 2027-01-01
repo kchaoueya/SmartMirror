@@ -8,6 +8,8 @@
 export const AR_FEATURES = [
   { id: 'webgpu',           role: "Rendu XR par WebGPU (XRGPUBinding) : condition pour recevoir des images XR sans WebGL" },
   { id: 'local',            role: "Espace de référence fixe dans la pièce (position et orientation suivies)" },
+  { id: 'local-floor',      role: "Hauteur du miroir au-dessus du sol, pour viser le sol à la bonne distance" },
+  { id: 'plane-detection',  role: "Sol et murs détectés : vérifier qu'il y a assez de place devant le miroir" },
   { id: 'hit-test',         role: "Lancer un rayon depuis le viewer pour trouver le sol ou un mur" },
   { id: 'anchors',          role: "Ancrer un point du monde pour qu'il reste stable quand le suivi se corrige" },
   { id: 'light-estimation', role: "Éclairage de la pièce, pour teinter le vêtement" },

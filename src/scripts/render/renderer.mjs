@@ -72,7 +72,7 @@ export async function createRenderer(canvas) {
   // render() est conservé pour la compatibilité avec main.js (Eya peut retirer ctx.gfx.render()).
   function render() {}
 
-  // Session WebXR du miroir : voir scripts/xr/xr-controller.mjs (webgpu requis, couche XRGPUBinding, pose, hit-test, ancres).
+  // Session WebXR du miroir : voir scripts/xr/xr-controller.mjs (webgpu requis, couche XRGPUBinding, pose, espace devant le miroir).
   let onTiltCb = null;
   const xr = createXRController({
     device: renderer.backend.device, // la couche XR partage l'appareil GPU de Three.js

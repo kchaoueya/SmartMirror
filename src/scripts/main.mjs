@@ -4,6 +4,7 @@ import { AppState, DEFAULT_ADJUST } from './contracts.mjs';
 import { store, setState, onStateChange } from './state.mjs';
 import { renderState, bindControls, resetControls, loadCatalog, buildCatalog, showPlacement } from './ui/ui.mjs';
 import { drawDiagnostic, clearDiagnostic } from './ui/diagnostic.mjs';
+import { bindXRPanel, updateXRPanel } from './ui/xr-panel.mjs';
 import { RateCounter } from './metrics/metrics.mjs';
 import { registerServiceWorker, setupOfflineBadge } from './ui/pwa.mjs';
 
@@ -103,13 +104,14 @@ registerServiceWorker();
 setupOfflineBadge();
 
 // ?xr=emulateur : appareil WebXR émulé (PC sans réalité augmentée). Sinon, WebXR natif du navigateur.
+let xrEmulator = null;
 const xrEmulated = new URLSearchParams(location.search).get('xr') === 'emulateur';
 
 async function boot() {
   const errors = [];
   if (xrEmulated) {
     // Avant createRenderer, qui lit navigator.xr et XRGPUBinding.
-    try { (await import('./xr/xr-emulator.mjs')).installXREmulator(); console.info('[XR] Appareil ÉMULÉ (IWER)'); }
+    try { xrEmulator = (await import('./xr/xr-emulator.mjs')).installXREmulator(); console.info('[XR] Appareil ÉMULÉ (IWER)'); }
     catch (e) { console.warn('[XR] émulateur indisponible :', e.message); }
   }
   // Les trois moteurs sont chargés en parallèle ; leurs temps de chargement sont à mesurer (S1).
@@ -151,6 +153,8 @@ async function boot() {
       buildCatalog(ctx.catalog.garments, (g) => startTryOn(g.id));
     }
   } else errors.push(catalog.reason.message);
+
+  bindXRPanel(xrEmulator);
 
   if (errors.length) console.warn('Modules non prêts :\n- ' + errors.join('\n- '));
   setState(AppState.READY, errors.length ? { message: `Prêt (${errors.length} module(s) à implémenter, voir console)` } : {});
@@ -216,6 +220,7 @@ function stop() {
   showPlacement(null);
   xrTilt.roll = xrTilt.pitch = 0;
   ctx.gfx?.endXRSession();
+  updateXRPanel(null);
   setState(AppState.STOPPED);
 }
 
@@ -322,7 +327,7 @@ function loop(now) {
   ctx.garment?.setVisible(Boolean(valid && transform && view.visible));
 
   // 5. Rendu WebGPU (Tasnim).
-  if (ctx.gfx) { ctx.gfx.render(); renderRate.tick(now); }
+  if (ctx.gfx) { ctx.gfx.render(); renderRate.tick(now); updateXRPanel(ctx.gfx.xrStatus()); }
 
   // 6. Diagnostic et métriques (Eya).
   if (store.diagnostic) {
@@ -340,7 +345,8 @@ function xrLine() {
   if (!x) return '';
   if (!x.active) return `\nWebXR : ${x.note || 'aucune session'}`;
   return `\nWebXR${xrEmulated ? ' (appareil émulé)' : ''} : ${x.mode}, webgpu ${x.webgpuLayer ? 'actif' : 'non accordé'}, ${x.frames} images XR`
-    + (x.mode === 'immersive-ar' ? `, hit-test ${x.hitResults}, ancres ${x.anchors}${x.anchorDistance != null ? ` (${x.anchorDistance.toFixed(2)} m)` : ''}` : '')
+    + (x.mode === 'immersive-ar' ? `, hit-test ${x.hitResults}, ancres ${x.anchors}${x.anchorDistance != null ? ` (${x.anchorDistance.toFixed(2)} m)` : ''}`
+      + `\n  hauteur ${x.height?.toFixed(2) ?? '—'} m, plans ${x.planes}, mur ${x.wallDistance?.toFixed(2) ?? '—'} m\n  features : ${x.features.join(', ')}` : '')
     + (x.note ? `\n  ${x.note}` : '');
 }
 
