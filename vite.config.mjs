@@ -25,7 +25,7 @@ const ROOT = resolve('src');
 // dossier public/) : Vite ne doit ni les renommer ni les transformer.
 //  - sw.mjs : un Service Worker doit garder une adresse fixe, à la racine du site ;
 //  - manifest.webmanifest, icônes, vêtements (lus par le catalogue et le Service Worker) ;
-//  - assets/lib : OpenCV.js (11 Mo) et MediaPipe (WASM, modèle), chargés à l'exécution par leur adresse.
+//  - assets/lib : OpenCV.js (11 Mo) et MoveNet (modèle), chargés à l'exécution par leur adresse.
 // garments/sources (photos originales) n'est pas publié.
 const STATIC = ['sw.mjs', 'manifest.webmanifest', 'assets/icons', 'assets/garments', 'assets/lib'];
 const NOT_PUBLISHED = [join('assets', 'garments', 'sources')];
@@ -65,11 +65,32 @@ function staticFiles() {
   };
 }
 
+// IWER (appareil WebXR émulé, ?xr=emulateur) : ses modules WebGL sont remplacés par des coquilles vides, en
+// développement comme au build. Il ne reste que sa voie WebGPU (XRGPUBinding).
+const IWER_STUBS = {
+  'layers/XRWebGLLayer.js': 'export class XRLayer extends EventTarget {}\nexport const XRWebGLLayer = undefined;',
+  'depth/XRWebGLBinding.js': 'export const XRWebGLBinding = undefined;\nexport class XRWebGLDepthInformation {}',
+  'host/XRHostWebGLBinding.js': 'export const XRHostWebGLBinding = undefined;',
+};
+function iwerWebGPUOnly() {
+  const POLYFILL = '\0iwer-layers-polyfill';
+  return {
+    name: 'smartmirror-iwer-webgpu-only',
+    enforce: 'pre',
+    resolveId(id) { return id === 'webxr-layers-polyfill' ? POLYFILL : null; },
+    load(id) {
+      if (id === POLYFILL) return 'export default class {}';
+      const m = id.split('?')[0].replaceAll('\\', '/').match(/\/iwer\/lib\/(.+)$/);
+      return (m && IWER_STUBS[m[1]]) ?? null;
+    },
+  };
+}
+
 export default defineConfig(async ({ mode }) => {
   const https = mode === 'https' && hasLocalCert
     ? { cert: readFileSync(CERT), key: readFileSync(KEY) }
     : undefined;
-  const plugins = [staticFiles()];
+  const plugins = [staticFiles(), iwerWebGPUOnly()];
   if (mode === 'https' && !hasLocalCert) {
     const { default: basicSsl } = await import('@vitejs/plugin-basic-ssl').catch(() => ({ default: null }));
     if (basicSsl) plugins.push(basicSsl({ name: 'smartmirror-ar' }));
@@ -78,6 +99,7 @@ export default defineConfig(async ({ mode }) => {
     root: ROOT,
     publicDir: false, // plus de dossier public/ : voir staticFiles()
     plugins,
+    optimizeDeps: { exclude: ['iwer'] }, // sinon Vite le prépare sans passer par iwerWebGPUOnly
     server: { host: true, port: 5173, https },
     preview: { host: true, port: 4173, https },
     build: {
@@ -92,7 +114,6 @@ export default defineConfig(async ({ mode }) => {
           checkout: resolve(ROOT, 'pages/checkout.html'),
           merci:    resolve(ROOT, 'pages/merci.html'),
           info:     resolve(ROOT, 'pages/info.html'),
-          ar:       resolve(ROOT, 'pages/ar.html'),
         },
       },
     },

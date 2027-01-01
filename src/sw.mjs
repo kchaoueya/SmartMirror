@@ -5,7 +5,8 @@
 
 // Changer ce numéro à chaque modification de sw.mjs ou du catalogue : l'ancien cache sera supprimé.
 // v5 : réorganisation du projet (icônes sous /assets/icons, manifest.webmanifest).
-const CACHE_VERSION = 'v5';
+// v6 : MoveNet remplace MediaPipe.
+const CACHE_VERSION = 'v6';
 const CACHE_NAME = `smartmirror-${CACHE_VERSION}`;
 
 // « Coquille » de l'application : fichiers indispensables, téléchargés dès l'installation.
@@ -66,7 +67,7 @@ self.addEventListener('fetch', (event) => {
     // La page HTML : on préfère le réseau (pour avoir la dernière version), le cache sert de secours.
     event.respondWith(networkFirst(request));
   } else {
-    // JS, CSS, images, modèle MediaPipe, OpenCV.js… : fichiers versionnés, le cache suffit.
+    // JS, CSS, images, modèle MoveNet, OpenCV.js… : fichiers versionnés, le cache suffit.
     event.respondWith(cacheFirst(request));
   }
 });

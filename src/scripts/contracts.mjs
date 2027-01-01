@@ -4,19 +4,19 @@
  * Chacun peut alors avancer avec des données factices tant que le module voisin n'est pas prêt.
  */
 
-/** Indices MediaPipe Pose (33 repères) utilisés par le projet. */
+/** Indices MoveNet (17 repères, format COCO) utilisés par le projet. */
 export const LM = Object.freeze({
   // Nez : seulement « visage visible » pour démarrer l'essayage (placement.js). N'entre PAS dans la fiabilité du buste.
   NOSE: 0,
-  LEFT_SHOULDER: 11,
-  RIGHT_SHOULDER: 12,
+  LEFT_SHOULDER: 5,
+  RIGHT_SHOULDER: 6,
   // Bras : skinning des manches (skinning.js). N'entrent PAS dans la fiabilité du buste.
-  LEFT_ELBOW: 13,
-  RIGHT_ELBOW: 14,
-  LEFT_WRIST: 15,
-  RIGHT_WRIST: 16,
-  LEFT_HIP: 23,
-  RIGHT_HIP: 24,
+  LEFT_ELBOW: 7,
+  RIGHT_ELBOW: 8,
+  LEFT_WRIST: 9,
+  RIGHT_WRIST: 10,
+  LEFT_HIP: 11,
+  RIGHT_HIP: 12,
 });
 
 /**
@@ -36,7 +36,7 @@ export const LM = Object.freeze({
  * @property {Point2D} [er]  coude droit       absents des mesures du flux optique (tracker.js ne suit
  * @property {Point2D} [wl]  poignet gauche    que le buste) ; TorsoFilter garde alors la dernière
  * @property {Point2D} [wr]  poignet droit     position lissée.
- * @property {Point2D} [nose]  nez (détection MediaPipe seulement) : visage visible pour démarrer l'essayage
+ * @property {Point2D} [nose]  nez (détection MoveNet seulement) : visage visible pour démarrer l'essayage
  * @property {{sl:number, sr:number, hl:number, hr:number, el?:number, er?:number, wl?:number, wr?:number, nose?:number}} confidence
  *   visibilité 0..1
  * @property {'detection'|'optical-flow'} source  d'où vient la position

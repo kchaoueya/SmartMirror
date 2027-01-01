@@ -1,5 +1,5 @@
 // Propriétaire : Salma — S2
-// Conversion des coordonnées MediaPipe (normalisées, repère de la vidéo brute)
+// Conversion des coordonnées MoveNet (normalisées, repère de la vidéo brute)
 // vers le repère d'AFFICHAGE (pixels à l'écran, après cadrage et effet miroir).
 //
 // Elle doit reproduire EXACTEMENT ce que fait le CSS de la balise <video> :
@@ -103,7 +103,7 @@ export function torsoToDisplay(raw, frame) {
     timestamp: raw.timestamp,
   };
 
-  // Bras (détection MediaPipe seulement) : MÊME règle miroir que les épaules, pour que le coude « el »
+  // Bras (détection MoveNet seulement) : MÊME règle miroir que les épaules, pour que le coude « el »
   // soit toujours du côté de l'épaule « sl », même bras croisés.
   if (raw.leftElbow) {
     const arms = frame.mirror

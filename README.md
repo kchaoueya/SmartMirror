@@ -1,6 +1,6 @@
 # SmartMirror AR
 
-Application Web d'essayage virtuel de hauts : suivi corporel (MediaPipe), vision par ordinateur (OpenCV.js) et rendu WebGPU (Three.js).
+Application Web d'essayage virtuel de hauts : suivi corporel (MoveNet, TensorFlow.js sur WebGPU), vision par ordinateur (OpenCV.js) et rendu WebGPU (Three.js).
 Projet académique — Sup'Com, 2026/2027. Équipe : Salma Ibn Cheikh, Tasnim Selmi, Eya Kchaoui. Encadrant : Mohamed Bacha Kaniche.
 
 ## Faire marcher le projet
@@ -22,7 +22,7 @@ npm run dev        # puis ouvrir http://localhost:5173
 
 `localhost` est un contexte sécurisé : la caméra fonctionne sans HTTPS. Depuis un **autre appareil** du même réseau
 (téléphone, autre PC), il faut `npm run dev:https` puis ouvrir `https://<IP du PC>:5173` (accepter l'avertissement
-de certificat). OpenCV.js et MediaPipe sont fournis dans le dépôt : aucun téléchargement supplémentaire n'est nécessaire.
+de certificat). OpenCV.js et MoveNet sont fournis dans le dépôt : aucun téléchargement supplémentaire n'est nécessaire.
 
 ### Utilisation
 
@@ -50,15 +50,16 @@ smartmirror-ar/
 │  ├─ scripts/                    tout le JavaScript (.mjs)
 │  │  ├─ main.mjs                 chef d'orchestre : chargement, boucle image par image, startTryOn / stopTryOn
 │  │  ├─ state.mjs, contracts.mjs états de l'application ; formats de données échangés entre modules
-│  │  ├─ vision/                  caméra, MediaPipe, OpenCV.js : repères, suivi, filtres, homographie, manches, placement
-│  │  ├─ render/                  Three.js / WebGPU : rendu, maillage du vêtement, textures, WebXR
+│  │  ├─ vision/                  caméra, MoveNet, OpenCV.js : repères, suivi, filtres, homographie, manches, placement
+│  │  ├─ render/                  Three.js / WebGPU : rendu, maillage du vêtement (ombrage de volume 2.5D), textures
+│  │  ├─ xr/                      WebXR Device API : session (webgpu requis), XRGPUBinding, pose, hit-test, ancres ; appareil émulé (`?xr=emulateur`)
 │  │  ├─ ui/, metrics/            interface, diagnostic, PWA ; mesures de stabilité
 │  │  ├─ pages-tests/             scripts des pages de src/pages/tests/
 │  │  └─ tests/                   tests automatiques (npm test)
 │  └─ assets/
 │     ├─ icons/                   icônes de l'application
 │     ├─ garments/                vêtements : catalog.json, PNG détourés, vitonhd/, sources/ (originaux, non publiés)
-│     └─ lib/                     OpenCV.js et MediaPipe (modèle + WASM), servis en local pour le hors ligne
+│     └─ lib/                     OpenCV.js et MoveNet (modèle), servis en local pour le hors ligne
 ├─ netlify.toml                   configuration Netlify (redirections, en-têtes HTTP)
 ├─ vite.config.mjs                configuration de Vite (racine src/, pages, fichiers servis tels quels)
 └─ package.json                   dépendances et commandes npm
@@ -71,17 +72,17 @@ La formalisation mathématique (repères, filtres, homographie, skinning) est da
 ## Pipeline
 
 ```
-Caméra ─► MediaPipe (repères) ─► OpenCV.js (flux optique, filtres, homographie) ─► Three.js / WebGPU (rendu) ─► écran
+Caméra ─► MoveNet (repères) ─► OpenCV.js (flux optique, filtres, homographie) ─► Three.js / WebGPU (rendu) ─► écran
                                                        ▲                                      ▲
                                    Interface : catalogue, couleurs, réglages, états     WebXR Device API
                                                                                         (tilt mobile, session inline)
 ```
 
-MediaPipe **détecte** les repères, OpenCV.js **calcule et suit**, Three.js/WebGPU **rend**, WebXR **compense l'inclinaison du device**.
+MoveNet **détecte** les repères, OpenCV.js **calcule et suit**, Three.js/WebGPU **rend**, WebXR **compense l'inclinaison du device**.
 
 | Étape | Module (`src/scripts/`) | Rôle |
 |---|---|---|
-| Repères | `vision/pose.mjs`, `vision/tracker.mjs` | MediaPipe (~15 /s) ; flux optique OpenCV entre deux détections |
+| Repères | `vision/pose.mjs`, `vision/tracker.mjs` | MoveNet (~15 /s) ; flux optique OpenCV entre deux détections |
 | Coordonnées | `vision/coords.mjs` | vidéo brute → pixels de l'écran (recadrage, miroir) |
 | Lissage | `vision/filters.mjs` | Kalman / moyenne exponentielle |
 | Placement | `vision/geometry.mjs` | 4 coins sur le buste → homographie OpenCV |
@@ -114,7 +115,8 @@ Le site est déployé sur **Netlify** via GitHub Actions ([`.github/workflows/ci
 | Dépendance | Version |
 |---|---|
 | three | 0.187.0 |
-| @mediapipe/tasks-vision | 1.2.0 |
+| @tensorflow/tfjs-core, tfjs-converter, tfjs-backend-webgpu | 4.22.0 |
+| iwer (développement : appareil WebXR émulé) | 2.10.0 |
 | OpenCV.js | 4.13.0 (copie locale `src/assets/lib/opencv.js`) |
 | vite | 8.3.5 |
 | Node.js (CI, Netlify) | 26.13.1 |

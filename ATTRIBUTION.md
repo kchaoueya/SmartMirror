@@ -53,10 +53,16 @@
     *   **Gestionnaire de paquets :** `npm` — `package.json` : `"three": "0.187.0"`
     *   **Rôle dans le projet :** Moteur de rendu WebGPU ; création de la scène, de la caméra orthographique et du maillage déformable du vêtement (`src/scripts/render/renderer.mjs`, `src/scripts/render/garment-mesh.mjs`)
 
-*   **Bibliothèque :** MediaPipe Tasks Vision
-    *   **Version fixée :** 1.2.0
-    *   **Gestionnaire de paquets :** `npm` — `package.json` : `"@mediapipe/tasks-vision": "1.2.0"`
-    *   **Rôle dans le projet :** Détection des 33 repères corporels (PoseLandmarker) ; extraction des 4 repères du buste (épaules + hanches) utilisés pour le placement du vêtement (`src/scripts/vision/pose.mjs`)
+*   **Bibliothèque :** TensorFlow.js (moteur WebGPU) et modèle MoveNet
+    *   **Version fixée :** 4.22.0 ; modèle MoveNet `singlepose-lightning` version 4 (Google, licence Apache 2.0)
+    *   **Gestionnaire de paquets :** `npm` — `package.json` : `@tensorflow/tfjs-core`, `@tensorflow/tfjs-converter`, `@tensorflow/tfjs-backend-webgpu`
+    *   **Source du modèle :** copie locale — `src/assets/lib/movenet/` (issue de `https://www.kaggle.com/models/google/movenet`)
+    *   **Rôle dans le projet :** Détection de 17 repères corporels, calculée sur WebGPU ; 9 sont utilisés (épaules, hanches, coudes, poignets, nez) pour le placement du vêtement (`src/scripts/vision/pose.mjs`, `src/scripts/vision/movenet.mjs`)
+
+*   **Bibliothèque :** IWER (Immersive Web Emulation Runtime, Meta)
+    *   **Version fixée :** 2.10.0 (licence MIT)
+    *   **Gestionnaire de paquets :** `npm` (devDependency) — `package.json` : `"iwer": "2.10.0"`
+    *   **Rôle dans le projet :** Appareil WebXR émulé, chargé seulement avec `?xr=emulateur` (`src/scripts/xr/xr-emulator.mjs`)
 
 *   **Bibliothèque :** OpenCV.js
     *   **Version fixée :** 4.13.0

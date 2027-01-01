@@ -4,11 +4,39 @@ import { GRID } from '../contracts.mjs';
 // Grille par défaut : PlaneGeometry ordonne ses sommets ligne par ligne, gauche→droite, haut→bas — même
 // convention que geometry.js. setGeometry() la remplace par le maillage en pièces du skinning (Salma).
 
+/**
+ * Base de l'ombrage « volume » : 0 au centre du buste, 1 sur les bords (le tissu tourne et s'éloigne de la lumière,
+ * comme sur un cylindre). Calculée une fois par vêtement à partir des coordonnées de texture.
+ * Les manches reçoivent 60 % de cet assombrissement : elles restent lisibles devant le buste.
+ * @param {Float32Array} uv  [u0,v0, u1,v1, ...]
+ * @param {Uint8Array} [layer]  0 = buste, 1 = manche
+ * @returns {Float32Array}  1 valeur par sommet, entre 0 et 1
+ */
+export function volumeBase(uv, layer) {
+  const n = uv.length / 2;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) {
+    if (layer && layer[i]) continue;          // les bornes viennent du buste seul
+    lo = Math.min(lo, uv[i * 2]); hi = Math.max(hi, uv[i * 2]);
+  }
+  if (!(hi > lo)) { lo = 0; hi = 1; }          // pas de buste identifiable : toute la texture
+  const c = (lo + hi) / 2, half = (hi - lo) / 2;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = (uv[i * 2] - c) / half;
+    const b = Math.min(1, t * t);
+    out[i] = layer && layer[i] ? b * 0.6 : b;
+  }
+  return out;
+}
+
 export class GarmentMesh {
   constructor(THREE, scene) {
     this.THREE = THREE;
     this.scene = scene;
     this._texture = null; // référence gardée pour libérer la mémoire GPU au changement de haut
+    this._volume = 0.3;   // force de l'ombrage 2.5D (0 = image plate, 1 = très marqué)
+    this._base = null;    // volumeBase() du maillage courant
 
     // Géométrie subdivisée : chaque quad est découpé en 2 triangles → la texture se déforme correctement sous perspective.
     const geo = new THREE.PlaneGeometry(1, 1, GRID.cols, GRID.rows);
@@ -38,8 +66,27 @@ export class GarmentMesh {
     geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(new THREE.BufferAttribute(index, 1));
+    // Couleur par sommet = ombrage de volume (multipliée par la texture). Ajoutée ici seulement : la grille
+    // par défaut n'a pas cet attribut et ne doit pas l'utiliser.
+    this._base = volumeBase(uv, layer);
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3));
     this.mesh.geometry.dispose();
     this.mesh.geometry = geo;
+    this.mesh.material.vertexColors = true;
+    this.mesh.material.needsUpdate = true;
+    this.setVolume(this._volume);
+  }
+
+  /** Force de l'ombrage 2.5D, de 0 (image plate) à 1. Peut être changée à tout moment. */
+  setVolume(v) {
+    this._volume = Math.max(0, Math.min(1, v));
+    const color = this.mesh.geometry.attributes.color;
+    if (!color || !this._base) return;
+    for (let i = 0; i < this._base.length; i++) {
+      const shade = 1 - this._volume * 0.45 * this._base[i];   // au plus −45 % sur le bord, à volume = 1
+      color.setXYZ(i, shade, shade, shade);
+    }
+    color.needsUpdate = true;
   }
 
   /** @param {Float32Array} vertices  [x0,y0, x1,y1, ...] pixels écran, dans l'ordre des sommets de la géométrie */

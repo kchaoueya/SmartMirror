@@ -8,7 +8,7 @@
 //   p' = Σ_i w_i · T_i(H(p))      (w_i ≥ 0, Σ w_i = 1, au plus 2 os non nuls par sommet)
 //
 // T_i amène l'os de sa position AU REPOS (articulations de la photo du vêtement, passées par H) à sa
-// position COURANTE (repères MediaPipe lissés). Formules et justification : docs/vision_pipeline.md, §7.
+// position COURANTE (repères MoveNet lissés). Formules et justification : docs/vision_pipeline.md, §7.
 // « gauche » / « droite » = côtés À L'ÉCRAN (comme sl/sr) : le côté gauche de la texture va sur sl.
 import { isVisibleOnScreen } from './coords.mjs';
 
@@ -19,7 +19,7 @@ export const JOINTS = Object.freeze(['shoulderL', 'shoulderR', 'elbowL', 'elbowR
 // épaule→hanche ≈ 0,29 T, bras ≈ 0,186 T, avant-bras ≈ 0,146 T ; ramenées à la hauteur du buste.
 const UPPER_ARM = 0.62; // longueur du bras / hauteur du buste
 const FOREARM = 0.5;    // longueur de l'avant-bras / hauteur du buste
-// Écart des hanches de MediaPipe (articulations) / écart des épaules : ≈ 0,6 chez l'adulte.
+// Écart des hanches de MoveNet (articulations) / écart des épaules : ≈ 0,6 chez l'adulte.
 const HIP_SPACING = 0.6;
 
 // Poids (voir computeWeights) — en fraction de la hauteur du buste dans la texture.

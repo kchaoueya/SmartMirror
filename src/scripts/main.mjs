@@ -9,7 +9,7 @@ import { registerServiceWorker, setupOfflineBadge } from './ui/pwa.mjs';
 
 import { startCamera, stopCamera } from './vision/camera.mjs';
 import { loadOpenCV, checkFunctions } from './vision/cv-loader.mjs';
-import { createPoseDetector, detectTorso, torsoReliability, MIN_VISIBILITY } from './vision/pose.mjs';
+import { createPoseDetector, detectTorso, resetPoseDetector, torsoReliability, MIN_VISIBILITY } from './vision/pose.mjs';
 import { OpticalFlowTracker } from './vision/tracker.mjs';
 import { TorsoFilter, EmaFilter } from './vision/filters.mjs';
 import { computeFrame, torsoToDisplay, isVisibleOnScreen } from './vision/coords.mjs';
@@ -23,7 +23,7 @@ import { loadGarmentTexture } from './render/textures.mjs';
 
 const INFERENCE_INTERVAL_MS = 66; // ≈ 15 inférences/s, à fixer après les mesures S1
 // Délai avant masquage (F08) : ≈ 7 inférences manquées à 15/s. Plus court, le vêtement clignote au moindre
-// raté de MediaPipe ; plus long, il reste figé à l'écran quand la personne est partie. Égal à maxAgeMs du
+// raté de MoveNet ; plus long, il reste figé à l'écran quand la personne est partie. Égal à maxAgeMs du
 // tracker : au-delà, le flux optique n'a plus de détection récente pour le recaler.
 const LOST_DELAY_MS = 500;
 // Perte longue : au-delà, on considère que la personne est partie et on repart de zéro (S4) :
@@ -70,7 +70,6 @@ function selectGarment(g) {
 const renderRate = new RateCounter();
 const inferRate = new RateCounter();
 let loopId = 0;
-let lastInference = 0;
 let lastValid = 0;
 let lastRaw = null; // dernière mesure traitée : detectTorso / tracker.update renvoient le même objet s'il n'y a pas de nouvelle image
 let seen = null;    // derniers repères vus, même peu fiables (affichés par le diagnostic)
@@ -89,6 +88,7 @@ function resetTracking() {
   lastRaw = null;
   trackLevel = mode = 'none';
   ctx.tracker?.reset(null, video);
+  resetPoseDetector(ctx.detector);
   torsoFilter.reset();
   ratioFilter.reset();
   armBlend.left = armBlend.right = armGoal.left = armGoal.right = 0;
@@ -102,8 +102,16 @@ renderState(store.state);
 registerServiceWorker();
 setupOfflineBadge();
 
+// ?xr=emulateur : appareil WebXR émulé (PC sans réalité augmentée). Sinon, WebXR natif du navigateur.
+const xrEmulated = new URLSearchParams(location.search).get('xr') === 'emulateur';
+
 async function boot() {
   const errors = [];
+  if (xrEmulated) {
+    // Avant createRenderer, qui lit navigator.xr et XRGPUBinding.
+    try { (await import('./xr/xr-emulator.mjs')).installXREmulator(); console.info('[XR] Appareil ÉMULÉ (IWER)'); }
+    catch (e) { console.warn('[XR] émulateur indisponible :', e.message); }
+  }
   // Les trois moteurs sont chargés en parallèle ; leurs temps de chargement sont à mesurer (S1).
   const [cv, detector, gfx, catalog] = await Promise.allSettled([
     loadOpenCV(),
@@ -122,6 +130,14 @@ async function boot() {
     ctx.gfx = gfx.value;
     console.info('[Rendu] backend :', ctx.gfx.backend); // preuve F09 à consigner
     ctx.garment = new GarmentMesh(THREE, ctx.gfx.scene);
+    // Volume 2.5D : ombrage par sommet réglable (0 = image plate).
+    const volume = document.getElementById('adj-volume');
+    const applyVolume = () => {
+      ctx.garment.setVolume(+volume.value);
+      document.getElementById('adj-volume-val').textContent = `${Math.round(volume.value * 100)} %`;
+    };
+    volume?.addEventListener('input', applyVolume);
+    if (volume) applyVolume();
   } else if (gfx.reason.code === 'webgpu-unavailable') {
     return setState(AppState.WEBGPU_UNAVAILABLE);
   } else errors.push(gfx.reason.message);
@@ -177,12 +193,12 @@ async function start() {
   // Ouvre une session WebXR inline (native, sans polyfill).
   // startXRSession retourne false si non supporté → l'appli tourne sans XR (repli propre).
   // Le callback reçoit roll/pitch à chaque XRFrame et met à jour xrTilt pour compenser
-  // l'inclinaison du téléphone entre deux inférences MediaPipe.
+  // l'inclinaison du téléphone entre deux inférences MoveNet.
   if (ctx.gfx) {
     const xrStarted = await ctx.gfx.startXRSession((roll, pitch) => {
       xrTilt.roll = roll;
       xrTilt.pitch = pitch;
-    });
+    }, { immersive: xrEmulated });
     if (!xrStarted) console.warn('[XR] Session non démarrée — rendu sans WebXR');
   }
 
@@ -206,17 +222,18 @@ function stop() {
 function loop(now) {
   loopId = requestAnimationFrame(loop);
 
-  // 1. Repères (Salma) : détection MediaPipe à cadence réduite, flux optique entre deux inférences (S4).
+  // 1. Repères (Salma) : détection MoveNet à cadence réduite, flux optique entre deux inférences (S4).
   // level : 'full' (4 repères fiables), 'shoulders' (mode dégradé, S5) ou 'none'.
   let raw = null;
   let level = 'none';
-  if (ctx.detector && now - lastInference >= INFERENCE_INTERVAL_MS) {
-    lastInference = now;
-    raw = detectTorso(ctx.detector, video, now);
+  // La détection (WebGPU) tourne en arrière-plan : undefined tant qu'elle n'a pas de nouveau résultat.
+  const detected = detectTorso(ctx.detector, video, now, INFERENCE_INTERVAL_MS);
+  if (detected !== undefined) {
+    raw = detected;
     inferRate.tick(now);
     level = torsoReliability(raw);
     // Chaque détection fiable relance le suivi depuis les vrais repères (pas de dérive du flux optique).
-    if (level !== 'none') { ctx.tracker?.reset(raw, video, now); trackLevel = level; }
+    if (level !== 'none') { ctx.tracker?.reset(raw, video, now, ctx.detector.frame.canvas); trackLevel = level; }
   } else if (ctx.tracker) {
     // Le tracker ne part que d'une détection fiable et s'arrête seul (maxAgeMs, trop de repères rejetés).
     raw = ctx.tracker.update(video, now);
@@ -233,7 +250,7 @@ function loop(now) {
     const onScreen = level === 'full'
       ? torso.visible
       : isVisibleOnScreen(torso.sl, frame) && isVisibleOnScreen(torso.sr, frame);
-    // Placement (Salma) : buste complet, visage (détection MediaPipe seulement : le flux optique ne
+    // Placement (Salma) : buste complet, visage (détection MoveNet seulement : le flux optique ne
     // fournit pas le nez, on garde alors la dernière valeur), dimensions de l'affichage.
     lastFrame = frame;
     bodyFull = level === 'full' && onScreen;
@@ -312,9 +329,29 @@ function loop(now) {
     drawDiagnostic(diagCtx, seen, transform);
     const modeLabel = { full: 'buste complet', shoulders: 'épaules seules', none: '—' }[mode];
     stats.textContent = `rendu : ${renderRate.fps} img/s\ninférence : ${inferRate.fps} /s\nétat : ${store.state}\nmode : ${modeLabel}`
-      + `\nskinning : ${skinMs.toFixed(3)} ms (bras G ${armBlend.left.toFixed(2)}, D ${armBlend.right.toFixed(2)})`;
+      + `\nskinning : ${skinMs.toFixed(3)} ms (bras G ${armBlend.left.toFixed(2)}, D ${armBlend.right.toFixed(2)})`
+      + xrLine();
   }
 }
+
+// État de la session WebXR (mode diagnostic) : mode, WebGPU, images reçues, hit-test, ancre.
+function xrLine() {
+  const x = ctx.gfx?.xrStatus?.();
+  if (!x) return '';
+  if (!x.active) return `\nWebXR : ${x.note || 'aucune session'}`;
+  return `\nWebXR${xrEmulated ? ' (appareil émulé)' : ''} : ${x.mode}, webgpu ${x.webgpuLayer ? 'actif' : 'non accordé'}, ${x.frames} images XR`
+    + (x.mode === 'immersive-ar' ? `, hit-test ${x.hitResults}, ancres ${x.anchors}${x.anchorDistance != null ? ` (${x.anchorDistance.toFixed(2)} m)` : ''}` : '')
+    + (x.note ? `\n  ${x.note}` : '');
+}
+
+// Bouton « Session WebXR immersive » : visible seulement si l'appareil supporte immersive-ar. Sur un téléphone,
+// la session prend la caméra et l'écran : le miroir revient à la fin de la session.
+navigator.xr?.isSessionSupported?.('immersive-ar').then((ok) => {
+  const b = document.getElementById('btn-xr');
+  if (!ok || !b || xrEmulated) return; // émulé : la session immersive est déjà ouverte par « Démarrer »
+  b.hidden = false;
+  b.addEventListener('click', () => ctx.gfx?.startImmersiveSession().catch((e) => console.warn('[XR]', e.message)));
+}).catch(() => {});
 
 bindControls({
   // « Démarrer » essaie le haut affiché (ou le premier du catalogue) : même chemin que la boutique.

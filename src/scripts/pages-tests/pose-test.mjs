@@ -15,7 +15,6 @@ const ctx = canvas.getContext('2d');
 let detector = null;
 let tracker = null;
 let loop = 0;
-let lastInference = 0;
 let inferTimes = [];
 let flowTimes = [];
 let inferMs = 0;
@@ -70,16 +69,15 @@ function tick(now) {
   const h = Math.round(canvas.clientHeight * dpr);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 
-  // Inférence MediaPipe à cadence réglable ; entre deux inférences, flux optique (si activé).
+  // Inférence MoveNet à cadence réglable ; entre deux inférences, flux optique (si activé).
   let raw;
   const interval = 1000 / Number($('rate').value);
-  if (now - lastInference >= interval) {
-    lastInference = now;
-    const t0 = performance.now();
-    raw = detectTorso(detector, video, now);
-    inferMs = performance.now() - t0;
+  const detected = detectTorso(detector, video, now, interval);
+  if (detected !== undefined) {
+    raw = detected;
+    inferMs = detector.inferMs;
     inferTimes.push(now);
-    tracker?.reset(raw, video, now); // repartir de la détection : pas de dérive
+    tracker?.reset(raw, video, now, detector.frame.canvas); // repartir de la détection : pas de dérive
   } else if ($('flow').checked && tracker) {
     const t0 = performance.now();
     raw = tracker.update(video, now);
