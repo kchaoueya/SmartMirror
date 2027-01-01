@@ -4,6 +4,35 @@ import { GRID } from '../contracts.mjs';
 // Grille par défaut : PlaneGeometry ordonne ses sommets ligne par ligne, gauche→droite, haut→bas — même
 // convention que geometry.js. setGeometry() la remplace par le maillage en pièces du skinning (Salma).
 
+/** Réglage de départ du curseur « Volume » : l'ombrage est alors exactement celui calculé par le skinning. */
+const DEFAULT_VOLUME = 0.3;
+
+/**
+ * Base de l'ombrage « volume » : 0 au centre du buste, 1 sur les bords (le tissu tourne et s'éloigne de la lumière,
+ * comme sur un cylindre). Calculée une fois par vêtement à partir des coordonnées de texture.
+ * Les manches reçoivent 60 % de cet assombrissement : elles restent lisibles devant le buste.
+ * @param {Float32Array} uv  [u0,v0, u1,v1, ...]
+ * @param {Uint8Array} [layer]  0 = buste, 1 = manche
+ * @returns {Float32Array}  1 valeur par sommet, entre 0 et 1
+ */
+export function volumeBase(uv, layer) {
+  const n = uv.length / 2;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) {
+    if (layer && layer[i]) continue;          // les bornes viennent du buste seul
+    lo = Math.min(lo, uv[i * 2]); hi = Math.max(hi, uv[i * 2]);
+  }
+  if (!(hi > lo)) { lo = 0; hi = 1; }          // pas de buste identifiable : toute la texture
+  const c = (lo + hi) / 2, half = (hi - lo) / 2;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const t = (uv[i * 2] - c) / half;
+    const b = Math.min(1, t * t);
+    out[i] = layer && layer[i] ? b * 0.6 : b;
+  }
+  return out;
+}
+
 export class GarmentMesh {
   constructor(THREE, scene) {
     this.THREE = THREE;
@@ -11,6 +40,8 @@ export class GarmentMesh {
     // Texture affichée. Elle appartient à TextureCache (textures.mjs), qui la libère : le maillage ne la
     // libère jamais, sinon une couleur gardée en cache serait détruite au premier changement de couleur.
     this._texture = null;
+    this._volume = DEFAULT_VOLUME; // force de l'ombrage 2.5D (0 = image plate, 1 = très marqué)
+    this._dark = null;             // assombrissement de chaque sommet au réglage par défaut
 
     // Géométrie subdivisée : chaque quad est découpé en 2 triangles → la texture se déforme correctement sous perspective.
     const geo = new THREE.PlaneGeometry(1, 1, GRID.cols, GRID.rows);
@@ -41,15 +72,28 @@ export class GarmentMesh {
     geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     geo.setIndex(new THREE.BufferAttribute(index, 1));
-    if (shade) {
-      const color = new Float32Array(count * 3);
-      for (let i = 0; i < count; i++) color[i * 3] = color[i * 3 + 1] = color[i * 3 + 2] = shade[i];
-      geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
-    }
-    const mat = this.mesh.material;
-    if (mat.vertexColors !== Boolean(shade)) { mat.vertexColors = Boolean(shade); mat.needsUpdate = true; }
+    // Couleur par sommet = ombrage de volume (multipliée par la texture) : celui du squelette (Salma) s'il est
+    // fourni, sinon volumeBase. Le curseur « Volume » en règle la force. Ajoutée ici seulement : la grille par
+    // défaut n'a pas cet attribut et ne doit pas l'utiliser.
+    this._dark = shade ? shade.map((s) => 1 - s) : volumeBase(uv, layer).map((b) => b * 0.45 * DEFAULT_VOLUME);
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3));
     this.mesh.geometry.dispose();
     this.mesh.geometry = geo;
+    this.mesh.material.vertexColors = true;
+    this.mesh.material.needsUpdate = true;
+    this.setVolume(this._volume);
+  }
+
+  /** Force de l'ombrage 2.5D, de 0 (image plate) à 1. Peut être changée à tout moment. */
+  setVolume(v) {
+    this._volume = Math.max(0, Math.min(1, v));
+    const color = this.mesh.geometry.attributes.color;
+    if (!color || !this._dark) return;
+    for (let i = 0; i < this._dark.length; i++) {
+      const shade = Math.max(0.4, 1 - this._dark[i] * (this._volume / DEFAULT_VOLUME));
+      color.setXYZ(i, shade, shade, shade);
+    }
+    color.needsUpdate = true;
   }
 
   /**

@@ -8,7 +8,7 @@
 //   p' = Σ_i w_i · T_i(H(p))      (w_i ≥ 0, Σ w_i = 1, au plus 2 os non nuls par sommet)
 //
 // T_i amène l'os de sa position AU REPOS (articulations de la photo du vêtement, passées par H) à sa
-// position COURANTE (repères MediaPipe lissés). Formules et justification : docs/vision_pipeline.md, §7.
+// position COURANTE (repères MoveNet lissés). Formules et justification : docs/vision_pipeline.md, §7.
 // « gauche » / « droite » = côtés À L'ÉCRAN (comme sl/sr) : le côté gauche de la texture va sur sl.
 import { isVisibleOnScreen } from './coords.mjs';
 import { HIP_SPACING, PROFILE_FADE } from './geometry.mjs';

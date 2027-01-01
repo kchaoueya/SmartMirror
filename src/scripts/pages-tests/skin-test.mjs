@@ -22,7 +22,7 @@ const INFERENCE_INTERVAL_MS = 66;
 
 let cv = null, detector = null, gfx = null, mesh = null, catalog = null;
 let garment = null, skin = null;
-let loop = 0, lastInference = 0, lastRaw = null;
+let loop = 0, lastRaw = null;
 const filter = new TorsoFilter({ mode: 'kalman' });
 const blend = { left: 0, right: 0 }, goal = { left: 0, right: 0 };
 let lm = null;
@@ -52,7 +52,7 @@ async function selectGarment(id) {
 
 async function start() {
   try {
-    $('stats').textContent = 'Chargement (caméra, MediaPipe, OpenCV.js, WebGPU)…';
+    $('stats').textContent = 'Chargement (caméra, MoveNet, OpenCV.js, WebGPU)…';
     await startCamera(video, { onDisconnect: () => stop('Caméra débranchée') });
     detector ??= await createPoseDetector();
     cv ??= await loadOpenCV();
@@ -85,10 +85,9 @@ function tick(now) {
   while (frames.length && now - frames[0] > 1000) frames.shift();
   const minVis = Number($('thr').value);
 
-  // Détection seule (pas de flux optique ici : on teste les bras, mesurés par MediaPipe uniquement).
-  if (now - lastInference >= INFERENCE_INTERVAL_MS) {
-    lastInference = now;
-    const raw = detectTorso(detector, video, now);
+  // Détection seule (pas de flux optique ici : on teste les bras, mesurés par MoveNet uniquement).
+  const raw = detectTorso(detector, video, now, INFERENCE_INTERVAL_MS);
+  if (raw !== undefined) {
     const frame = raw && raw !== lastRaw ? computeFrame(video, true) : null;
     if (frame) {
       lastRaw = raw;

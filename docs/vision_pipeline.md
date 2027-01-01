@@ -1,12 +1,12 @@
 # Pipeline vision — SmartMirror AR
 
 Ce document formalise les algorithmes de suivi corporel et de placement du vêtement :
-repères MediaPipe, homographie OpenCV.js, flux optique de Lucas–Kanade et lissage temporel.
+repères MoveNet, homographie OpenCV.js, flux optique de Lucas–Kanade et lissage temporel.
 Chaque section renvoie au fichier qui l'implémente et précise son état d'avancement.
 
 | Étape | Fichier | État |
 |---|---|---|
-| Repères corporels (MediaPipe) | `src/scripts/vision/pose.mjs` | implémenté (S2) |
+| Repères corporels (MoveNet) | `src/scripts/vision/pose.mjs` | implémenté (S2) |
 | Conversion vers l'affichage | `src/scripts/vision/coords.mjs` | implémenté et testé (S2) |
 | Points de destination + homographie | `src/scripts/vision/geometry.mjs` | spécifié ici, à implémenter (S3) |
 | Flux optique de Lucas–Kanade | `src/scripts/vision/tracker.mjs` | implémenté et testé (S4) |
@@ -15,31 +15,35 @@ Chaque section renvoie au fichier qui l'implémente et précise son état d'avan
 Vue d'ensemble d'une image :
 
 ```
-caméra ──► MediaPipe (≈15 /s) ──► 4 repères normalisés ──┐
+caméra ──► MoveNet   (≈15 /s) ──► 4 repères normalisés ──┐
    │                                                     ├─► coords.js ─► geometry.js ─► maillage (Tasnim)
    └────► flux optique LK (entre deux inférences) ───────┘   (pixels)     (homographie)
 ```
 
 ---
 
-## 1. Repères corporels (MediaPipe Pose Landmarker)
+## 1. Repères corporels (MoveNet, TensorFlow.js sur WebGPU)
 
-Le modèle `pose_landmarker_lite` détecte 33 repères sur le corps.
-Le projet n'utilise que quatre d'entre eux, définis dans `src/scripts/contracts.mjs` :
+Le modèle MoveNet `singlepose-lightning` détecte 17 repères sur le corps.
+Le placement du buste utilise quatre d'entre eux, définis dans `src/scripts/contracts.mjs`
+(coudes, poignets et nez servent aux manches et au cadrage) :
 
-| Symbole | Indice MediaPipe | Signification |
-|---------|-----------------|---------------|
-| Sg | 11 | Épaule gauche (anatomique) |
-| Sd | 12 | Épaule droite (anatomique) |
-| Hg | 23 | Hanche gauche |
-| Hd | 24 | Hanche droite |
+| Symbole | Indice MoveNet (COCO) | Signification |
+|---------|-----------------------|---------------|
+| Sg | 5 | Épaule gauche (anatomique) |
+| Sd | 6 | Épaule droite (anatomique) |
+| Hg | 11 | Hanche gauche |
+| Hd | 12 | Hanche droite |
 
-Chaque repère est restitué en coordonnées normalisées `(nx, ny) ∈ [0, 1]²`
-dans le repère de l'image vidéo brute, avec une visibilité `v ∈ [0, 1]`.
+Chaque repère est restitué en coordonnées normalisées `(nx, ny)` dans le repère de l'image vidéo
+brute, avec une confiance `v ∈ [0, 1]`.
 
-Le modèle et le moteur WebAssembly sont servis en local (`src/assets/lib/mediapipe/`) :
-la détection fonctionne hors ligne. L'inférence s'exécute entièrement dans le navigateur
-(GPU via WebGL, sinon CPU) ; aucune image ne quitte la machine.
+- **Zone analysée** : le modèle lit une image de 192×192. Après une première détection, la vidéo est recadrée autour
+  de la personne (`cropRegion()` dans `src/scripts/vision/movenet.mjs`) pour gagner en précision.
+- **Calcul asynchrone** : l'inférence tourne en arrière-plan sur WebGPU. L'image analysée est gardée, et le flux
+  optique (section 3) repart d'elle pour rattraper le retard.
+- **Hors ligne** : le modèle est servi en local (`src/assets/lib/movenet/`) ; aucune image ne quitte la machine.
+  Il n'y a pas de repli : sans WebGPU, pas de détection.
 
 ### 1.1 Conversion vers le repère d'affichage
 
@@ -71,9 +75,9 @@ C'est ce comportement qui est vérifié par les tests unitaires de `coords.test.
 
 ### 1.2 Seuil de confiance
 
-MediaPipe fournit une valeur de visibilité `v ∈ [0, 1]` pour chaque repère.
+MoveNet fournit une confiance `v ∈ [0, 1]` pour chaque repère.
 Un repère est considéré valide si `v ≥ θ`.
-Le seuil est fixé à `θ = 0.5` (`MIN_VISIBILITY` dans `src/scripts/vision/pose.mjs`).
+Le seuil est fixé à `θ = 0.3` (`MIN_VISIBILITY` dans `src/scripts/vision/pose.mjs`).
 Si au moins un des quatre repères est invalide, la détection est rejetée pour
 cette image (`isTorsoReliable()` dans `pose.js`).
 
@@ -194,7 +198,7 @@ et réutilisé (c'est le choix fait dans `tracker.js`).
 
 ### 3.1 Rôle
 
-MediaPipe tourne à environ 15 inférences/s (`INFERENCE_INTERVAL_MS = 66`), la caméra à
+MoveNet tourne à environ 15 inférences/s (`INFERENCE_INTERVAL_MS = 66`), la caméra à
 30 img/s, l'affichage à 60 img/s. Sans flux optique, les repères restent figés entre deux
 inférences, et le vêtement avance « par saccades ». Le flux optique déplace les repères sur
 chaque nouvelle image caméra, en suivant les pixels :
@@ -202,7 +206,7 @@ chaque nouvelle image caméra, en suivant les pixels :
 ```
 temps :     t₀          t₀+33 ms        t₀+66 ms        t₀+100 ms
 caméra :   image        image           image           image
-repères :  MediaPipe ─► flux LK ──────► MediaPipe ────► flux LK …
+repères :  MoveNet ───► flux LK ──────► MoveNet ──────► flux LK …
            (reset)                      (reset : pas de dérive)
 ```
 
@@ -211,7 +215,7 @@ quand l'inférence ralentit (modèle `full`/`heavy`, machine lente) : la page `s
 permet de le constater en réglant l'inférence à 5/s.
 
 Le suivi se fait sur une **image réduite en niveaux de gris** (320 px de large, hauteur selon
-le format de la vidéo), en coordonnées normalisées de la vidéo brute — les mêmes que MediaPipe.
+le format de la vidéo), en coordonnées normalisées de la vidéo brute — les mêmes que MoveNet.
 
 ### 3.2 Équation du flux optique
 
@@ -258,7 +262,7 @@ G  =  ⎣ ΣIₓI_y  ΣI_y²  ⎦ ,   G·d = −⎣ ΣI_yI_t ⎦
 
 C'est la limite principale pour notre application : les repères d'épaule et de hanche tombent
 souvent sur un vêtement uni. D'où les contrôles de la section 3.5, et la remise à zéro à chaque
-détection MediaPipe.
+détection MoveNet.
 
 L'équation n'étant valable qu'au premier ordre, OpenCV itère (Newton–Raphson) :
 `dₖ₊₁ = dₖ + G⁻¹bₖ`, jusqu'à `‖Δd‖ < 0,03` px ou 20 itérations (`criteria`).
@@ -306,7 +310,7 @@ de la translation moyenne des repères fiables `G` :
 d̄ = (1/|G|) · Σ_{i ∈ G} (pᵢ' − pᵢ),         pⱼ' = pⱼ + d̄   pour j ∉ G
 ```
 
-**Abandon.** Si moins de 2 repères sont fiables, ou si aucune détection MediaPipe n'est
+**Abandon.** Si moins de 2 repères sont fiables, ou si aucune détection MoveNet n'est
 arrivée depuis 500 ms (`maxAgeMs`), le tracker ne propose plus rien : mieux vaut un repère
 figé, ou masqué (F08), qu'un repère faux.
 
@@ -369,7 +373,7 @@ P_t = (I − K · H) · P_{t|t−1}
 
 `Q` (bruit de processus) et `R` (bruit de mesure) seront réglés d'après les mesures S4.
 Contrairement à l'EMA, le Kalman estime la vitesse : il n'a pas de retard sur un mouvement à
-vitesse constante. Les mesures peuvent venir de MediaPipe ou du flux optique, avec un `R`
+vitesse constante. Les mesures peuvent venir de MoveNet ou du flux optique, avec un `R`
 différent selon la source (`TorsoLandmarks.source`).
 
 ---
@@ -396,7 +400,7 @@ rejeté), les erreurs de corrélation et les compteurs de rejets, pour régler l
 ## 6. Références
 
 - Cahier des charges, section 2.2 — démarche de réalisation.
-- MediaPipe Pose Landmarker : https://developers.google.com/mediapipe/solutions/vision/pose_landmarker
+- MoveNet : https://www.kaggle.com/models/google/movenet
 - OpenCV.js — `getPerspectiveTransform`, `perspectiveTransform`, `calcOpticalFlowPyrLK`.
 - Lucas, B. D., Kanade, T. (1981). *An iterative image registration technique with an application to stereo vision.* IJCAI.
 - Bouguet, J.-Y. (2001). *Pyramidal implementation of the Lucas–Kanade feature tracker.* Intel Corporation.

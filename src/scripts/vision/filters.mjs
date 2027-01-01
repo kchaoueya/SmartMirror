@@ -112,7 +112,7 @@ export class KalmanPoint {
    * Prédit sur dt puis corrige avec la mesure (x, y).
    * @param {number} x  @param {number} y  pixels
    * @param {number} dt millisecondes depuis la mesure précédente
-   * @param {number} [r] variance de CETTE mesure (ex. plus grande pour le flux optique que pour MediaPipe)
+   * @param {number} [r] variance de CETTE mesure (ex. plus grande pour le flux optique que pour MoveNet)
    * @returns {{x:number, y:number}} position filtrée
    */
   update(x, y, dt, r) {
@@ -141,7 +141,7 @@ const ARM_POINTS = ['el', 'er', 'wl', 'wr'];
  * Lisse les 4 repères d'un TorsoLandmarks (contracts.js), et ses 4 repères de bras quand il en a.
  * mode 'none' (brut), 'ema' ou 'kalman' : permet la comparaison brut / lissé demandée par F04.
  *
- * Bras : mesurés seulement par MediaPipe (≈ 15 /s), le buste l'est aussi par le flux optique (≈ 30 /s).
+ * Bras : mesurés seulement par MoveNet (≈ 15 /s), le buste l'est aussi par le flux optique (≈ 30 /s).
  * Chaque point de bras a donc son PROPRE temps de dernière mesure (dt du Kalman). Entre deux inférences,
  * la dernière position lissée est reprise telle quelle (pas d'extrapolation : un bras qui accélère ferait
  * dépasser la manche). Sans mesure depuis maxGapMs, le point disparaît et la manche revient au buste.
@@ -152,7 +152,7 @@ export class TorsoFilter {
    * @param {'none'|'ema'|'kalman'} [o.mode='kalman']
    * @param {number} [o.alpha=0.5]              filtre exponentiel
    * @param {number} [o.processNoise]           Kalman
-   * @param {number} [o.measurementNoise]       Kalman, mesures MediaPipe
+   * @param {number} [o.measurementNoise]       Kalman, mesures MoveNet
    * @param {number} [o.flowNoiseFactor=2]      Kalman : les mesures du flux optique sont jugées moins fiables
    * @param {number} [o.maxGapMs=500]           écart au-delà duquel on repart de zéro (pas d'extrapolation)
    */

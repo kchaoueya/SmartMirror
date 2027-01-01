@@ -2,7 +2,7 @@
 // Mode diagnostic : surcouche 2D des repères, de leur confiance et des coins du vêtement.
 import { MIN_VISIBILITY } from '../vision/pose.mjs';
 
-const OK = '#4ade80';      // repère fiable (détection MediaPipe)
+const OK = '#4ade80';      // repère fiable (détection MoveNet)
 const BAD = '#f87171';     // repère sous le seuil de confiance
 const FLOW = '#60a5fa';    // repère estimé par flux optique (S4)
 const GARMENT = '#facc15'; // quadrilatère du vêtement (S3)
@@ -46,7 +46,7 @@ export function drawDiagnostic(ctx, landmarks, transform, minVisibility = MIN_VI
   }
 
   // Os des bras (skinning des manches) : épaule → coude → poignet, couleur selon la confiance de chaque
-  // segment (le plus faible de ses deux bouts). Absents tant que MediaPipe n'a pas vu le bras.
+  // segment (le plus faible de ses deux bouts). Absents tant que MoveNet n'a pas vu le bras.
   ctx.font = '13px system-ui';
   for (const [s, e, w] of [['sl', 'el', 'wl'], ['sr', 'er', 'wr']]) {
     if (!landmarks[e]) continue;

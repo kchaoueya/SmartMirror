@@ -1,7 +1,7 @@
 // Propriétaire : Salma — S4 (F04, F11)
-// Suivi des 4 repères entre deux inférences MediaPipe par flux optique de Lucas–Kanade pyramidal.
+// Suivi des 4 repères entre deux inférences MoveNet par flux optique de Lucas–Kanade pyramidal.
 //
-// MediaPipe tourne à ~15 inférences/s, l'affichage à 60 img/s : entre deux inférences, les repères
+// MoveNet tourne à ~15 inférences/s, l'affichage à 60 img/s : entre deux inférences, les repères
 // resteraient figés. Le flux optique les déplace en suivant les pixels de l'image (cv.calcOpticalFlowPyrLK).
 //
 // Robustesse aux mouvements brusques :
@@ -13,9 +13,9 @@
 //     entre deux images caméra ;
 //  4. cohérence du buste : un repère rejeté est déplacé comme la moyenne des repères fiables (le buste
 //     bouge d'un bloc). Moins de 2 repères fiables → suivi abandonné jusqu'à la prochaine détection ;
-//  5. pas de dérive : remise à zéro à chaque détection MediaPipe, abandon si aucune détection depuis maxAgeMs.
+//  5. pas de dérive : remise à zéro à chaque détection MoveNet, abandon si aucune détection depuis maxAgeMs.
 //
-// Les positions sont en coordonnées NORMALISÉES de la vidéo brute (comme MediaPipe) : la sortie passe
+// Les positions sont en coordonnées NORMALISÉES de la vidéo brute (comme MoveNet) : la sortie passe
 // ensuite par le même torsoToDisplay (coords.js) que la détection.
 
 /** Ordre des repères dans les tableaux internes (mêmes noms que RawTorso, pose.js). */
@@ -74,7 +74,7 @@ export class OpticalFlowTracker {
    * @param {number} [o.maxFbError=1.5]   erreur avant-arrière tolérée (px de l'image réduite)
    * @param {number} [o.maxJumpRatio=0.5] déplacement maximal entre deux images, en largeur d'épaules
    * @param {number} [o.maxErr=20]        erreur de corrélation LK tolérée (écart moyen de niveau de gris, 0..255)
-   * @param {number} [o.maxAgeMs=500]     durée maximale sans détection MediaPipe
+   * @param {number} [o.maxAgeMs=500]     durée maximale sans détection MoveNet
    */
   constructor(cv, { width = 320, winSize = 21, maxLevel = 3, maxFbError = 1.5, maxJumpRatio = 0.5, maxErr = 20, maxAgeMs = 500 } = {}) {
     this.cv = cv;
@@ -123,10 +123,10 @@ export class OpticalFlowTracker {
   }
 
   /** Image courante de la vidéo → this.gray (réduite, niveaux de gris). */
-  #grab(video) {
+  #grab(video, image = video) {
     const height = Math.round((this.width * video.videoHeight) / video.videoWidth);
     if (height !== this.height) this.#allocFrames(height);
-    this.ctx2d.drawImage(video, 0, 0, this.width, this.height); // vidéo brute, sans le miroir CSS
+    this.ctx2d.drawImage(image, 0, 0, this.width, this.height); // vidéo brute, sans le miroir CSS
     this.rgba.data.set(this.ctx2d.getImageData(0, 0, this.width, this.height).data);
     this.cv.cvtColor(this.rgba, this.gray, this.cv.COLOR_RGBA2GRAY);
   }
@@ -136,20 +136,22 @@ export class OpticalFlowTracker {
   }
 
   /**
-   * À appeler à chaque détection MediaPipe : repart des repères détectés (évite la dérive).
+   * À appeler à chaque détection MoveNet : repart des repères détectés (évite la dérive).
    * @param {import('./pose.mjs').RawTorso|null} raw
    * @param {HTMLVideoElement} video
    * @param {number} [now]
+   * @param {HTMLCanvasElement|HTMLVideoElement} [image]  image où les repères ont été détectés. La détection est
+   *   asynchrone : la vidéo a déjà avancé, et update() suivra le mouvement depuis CETTE image.
    */
-  reset(raw, video, now = performance.now()) {
+  reset(raw, video, now = performance.now(), image = video) {
     if (!raw || !video.videoWidth) { this.state = null; return; }
-    this.#grab(video);
+    this.#grab(video, image);
     this.#swap();
     this.state = {
       points: KEYS.map((k) => ({ x: raw[k].x * this.width, y: raw[k].y * this.height })),
       visibility: KEYS.map((k) => raw[k].visibility),
       resetTime: now,
-      videoTime: video.currentTime,
+      videoTime: image === video ? video.currentTime : -1, // -1 : l'image courante reste à suivre
       last: null,
     };
   }

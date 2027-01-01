@@ -4,12 +4,13 @@ import { AppState, DEFAULT_ADJUST } from './contracts.mjs';
 import { store, setState, onStateChange } from './state.mjs';
 import { renderState, bindControls, resetControls, loadCatalog, buildCatalog, buildColors, showPlacement } from './ui/ui.mjs';
 import { drawDiagnostic, clearDiagnostic } from './ui/diagnostic.mjs';
+import { bindXRPanel, updateXRPanel } from './ui/xr-panel.mjs';
 import { RateCounter } from './metrics/metrics.mjs';
 import { registerServiceWorker, setupOfflineBadge } from './ui/pwa.mjs';
 
 import { startCamera, stopCamera } from './vision/camera.mjs';
 import { loadOpenCV, checkFunctions } from './vision/cv-loader.mjs';
-import { createPoseDetector, detectTorso, torsoReliability, MIN_VISIBILITY } from './vision/pose.mjs';
+import { createPoseDetector, detectTorso, resetPoseDetector, torsoReliability, MIN_VISIBILITY } from './vision/pose.mjs';
 import { OpticalFlowTracker } from './vision/tracker.mjs';
 import { TorsoFilter, EmaFilter } from './vision/filters.mjs';
 import { computeFrame, torsoToDisplay, isVisibleOnScreen } from './vision/coords.mjs';
@@ -24,7 +25,7 @@ import { loadGarmentTexture, sceneTint, TextureCache, variantTexture, printMask,
 
 const INFERENCE_INTERVAL_MS = 66; // ≈ 15 inférences/s, à fixer après les mesures S1
 // Délai avant masquage (F08) : ≈ 7 inférences manquées à 15/s. Plus court, le vêtement clignote au moindre
-// raté de MediaPipe ; plus long, il reste figé à l'écran quand la personne est partie. Égal à maxAgeMs du
+// raté de MoveNet ; plus long, il reste figé à l'écran quand la personne est partie. Égal à maxAgeMs du
 // tracker : au-delà, le flux optique n'a plus de détection récente pour le recaler.
 const LOST_DELAY_MS = 500;
 // Perte longue : au-delà, on considère que la personne est partie et on repart de zéro (S4) :
@@ -41,7 +42,7 @@ const torsoFilter = new TorsoFilter({ mode: 'kalman' });
 // Proportions du buste de la personne (hauteur / largeur des épaules), apprises tant que les hanches sont
 // visibles, puis utilisées par le mode dégradé « épaules seules » (Salma, S5).
 const ratioFilter = new EmaFilter(0.1);
-// Contour RÉEL du corps (silhouette MediaPipe, silhouette.js) : largeur, en largeurs d'épaules, à chaque
+// Contour RÉEL du corps (silhouette.mjs ; MoveNet ne fournit pas de masque : inactif tant qu'aucun modèle WebGPU ne le donne) : largeur, en largeurs d'épaules, à chaque
 // hauteur de PROFILE_ROWS. Mesuré quand le buste est entier (une hauteur n'est retenue que si aucun bras n'y
 // touche le flanc), lissé, puis gardé pour cette personne. Largeur aux hanches → bas du vêtement
 // (destinationCorners) ; contour complet → flancs du vêtement (profileWarp).
@@ -154,7 +155,6 @@ function selectColor(colorId) {
 const renderRate = new RateCounter();
 const inferRate = new RateCounter();
 let loopId = 0;
-let lastInference = 0;
 let lastValid = 0;
 let lastRaw = null; // dernière mesure traitée : detectTorso / tracker.update renvoient le même objet s'il n'y a pas de nouvelle image
 let seen = null;    // derniers repères vus, même peu fiables (affichés par le diagnostic)
@@ -164,7 +164,7 @@ let lostSince = 0;
 // Compensation de tilt WebXR (mobile) : inclinaison du device en radians, mise à jour par la boucle XR.
 // Séparé de store.adjust (réglages manuels utilisateur) pour ne pas les mélanger.
 const xrTilt = { roll: 0, pitch: 0 };
-// Inclinaison au moment de la dernière mesure des repères (MediaPipe ou flux optique). Les repères
+// Inclinaison au moment de la dernière mesure des repères (MoveNet ou flux optique). Les repères
 // suivent déjà l'image : seul le mouvement du device DEPUIS cette mesure reste à compenser.
 const xrTiltAtMeasure = { roll: 0, pitch: 0 };
 const XR_TILT_SCALE = 0.15; // fraction de largeur d'épaules par radian (~naturel jusqu'à 30°)
@@ -176,6 +176,7 @@ function resetTracking() {
   lastRaw = null;
   trackLevel = mode = 'none';
   ctx.tracker?.reset(null, video);
+  resetPoseDetector(ctx.detector);
   torsoFilter.reset();
   ratioFilter.reset();
   for (const f of profileFilters) f.reset();
@@ -190,13 +191,22 @@ renderState(store.state);
 registerServiceWorker();
 setupOfflineBadge();
 
+// ?xr=emulateur : appareil WebXR émulé (PC sans réalité augmentée). Sinon, WebXR natif du navigateur.
+let xrEmulator = null;
+const xrEmulated = new URLSearchParams(location.search).get('xr') === 'emulateur';
+
 async function boot() {
   const errors = [];
+  if (xrEmulated) {
+    // Avant createRenderer, qui lit navigator.xr et XRGPUBinding.
+    try { xrEmulator = (await import('./xr/xr-emulator.mjs')).installXREmulator(); console.info('[XR] Appareil ÉMULÉ (IWER)'); }
+    catch (e) { console.warn('[XR] émulateur indisponible :', e.message); }
+  }
   // Les trois moteurs sont chargés en parallèle ; leurs temps de chargement sont à mesurer (S1).
   const [cv, detector, gfx, catalog] = await Promise.allSettled([
     loadOpenCV(),
     createPoseDetector(),
-    createRenderer(document.getElementById('render-canvas')),
+    createRenderer(document.getElementById('render-canvas'), video),
     loadCatalog(),
   ]);
   if (cv.status === 'fulfilled') {
@@ -210,6 +220,14 @@ async function boot() {
     ctx.gfx = gfx.value;
     console.info('[Rendu] backend :', ctx.gfx.backend); // preuve F09 à consigner
     ctx.garment = new GarmentMesh(THREE, ctx.gfx.scene);
+    // Volume 2.5D : ombrage par sommet réglable (0 = image plate).
+    const volume = document.getElementById('adj-volume');
+    const applyVolume = () => {
+      ctx.garment.setVolume(+volume.value);
+      document.getElementById('adj-volume-val').textContent = `${Math.round(volume.value * 100)} %`;
+    };
+    volume?.addEventListener('input', applyVolume);
+    if (volume) applyVolume();
   } else if (gfx.reason.code === 'webgpu-unavailable') {
     return setState(AppState.WEBGPU_UNAVAILABLE);
   } else errors.push(gfx.reason.message);
@@ -223,6 +241,8 @@ async function boot() {
       buildCatalog(ctx.catalog.garments, (g) => startTryOn(g.id));
     }
   } else errors.push(catalog.reason.message);
+
+  bindXRPanel({ onHang: () => ctx.gfx?.reframe(), emulator: xrEmulator });
 
   if (errors.length) console.warn('Modules non prêts :\n- ' + errors.join('\n- '));
   setState(AppState.READY, errors.length ? { message: `Prêt (${errors.length} module(s) à implémenter, voir console)` } : {});
@@ -265,12 +285,12 @@ async function start() {
   // Ouvre une session WebXR inline (native, sans polyfill).
   // startXRSession retourne false si non supporté → l'appli tourne sans XR (repli propre).
   // Le callback reçoit roll/pitch à chaque XRFrame et met à jour xrTilt pour compenser
-  // l'inclinaison du téléphone entre deux inférences MediaPipe.
+  // l'inclinaison du téléphone entre deux inférences MoveNet.
   if (ctx.gfx) {
     const xrStarted = await ctx.gfx.startXRSession((roll, pitch) => {
       xrTilt.roll = roll;
       xrTilt.pitch = pitch;
-    });
+    }, { immersive: xrEmulated, onFrame: () => step(performance.now()) });
     if (!xrStarted) console.warn('[XR] Session non démarrée — rendu sans WebXR');
   }
 
@@ -289,23 +309,29 @@ function stop() {
   xrTilt.roll = xrTilt.pitch = 0;
   xrTiltAtMeasure.roll = xrTiltAtMeasure.pitch = 0;
   ctx.gfx?.endXRSession();
+  updateXRPanel(null);
   setState(AppState.STOPPED);
 }
 
 function loop(now) {
   loopId = requestAnimationFrame(loop);
+  if (!ctx.gfx?.xrDriving()) step(now); // session XR immersive : c'est la boucle XR qui appelle step
+}
 
-  // 1. Repères (Salma) : détection MediaPipe à cadence réduite, flux optique entre deux inférences (S4).
+/** Une image de l'application : repères → suivi → vêtement. Appelée par la page, ou par la session XR immersive. */
+function step(now) {
+  // 1. Repères (Salma) : détection MoveNet à cadence réduite, flux optique entre deux inférences (S4).
   // level : 'full' (4 repères fiables), 'shoulders' (mode dégradé, S5) ou 'none'.
   let raw = null;
   let level = 'none';
-  if (ctx.detector && now - lastInference >= INFERENCE_INTERVAL_MS) {
-    lastInference = now;
-    raw = detectTorso(ctx.detector, video, now);
+  // La détection (WebGPU) tourne en arrière-plan : undefined tant qu'elle n'a pas de nouveau résultat.
+  const detected = detectTorso(ctx.detector, video, now, INFERENCE_INTERVAL_MS);
+  if (detected !== undefined) {
+    raw = detected;
     inferRate.tick(now);
     level = torsoReliability(raw);
     // Chaque détection fiable relance le suivi depuis les vrais repères (pas de dérive du flux optique).
-    if (level !== 'none') { ctx.tracker?.reset(raw, video, now); trackLevel = level; }
+    if (level !== 'none') { ctx.tracker?.reset(raw, video, now, ctx.detector.frame.canvas); trackLevel = level; }
   } else if (ctx.tracker) {
     // Le tracker ne part que d'une détection fiable et s'arrête seul (maxAgeMs, trop de repères rejetés).
     raw = ctx.tracker.update(video, now);
@@ -324,7 +350,7 @@ function loop(now) {
     const onScreen = level === 'full'
       ? torso.visible
       : isVisibleOnScreen(torso.sl, frame) && isVisibleOnScreen(torso.sr, frame);
-    // Placement (Salma) : buste complet, visage (détection MediaPipe seulement : le flux optique ne
+    // Placement (Salma) : buste complet, visage (détection MoveNet seulement : le flux optique ne
     // fournit pas le nez, on garde alors la dernière valeur), dimensions de l'affichage.
     lastFrame = frame;
     bodyFull = level === 'full' && onScreen;
@@ -405,19 +431,40 @@ function loop(now) {
   if (valid) updateTint(now);
 
   // 5. Rendu WebGPU (Tasnim).
-  if (ctx.gfx) { ctx.gfx.render(); renderRate.tick(now); }
+  if (ctx.gfx) { ctx.gfx.render(); renderRate.tick(now); updateXRPanel(ctx.gfx.xrStatus()); }
 
   // 6. Diagnostic et métriques (Eya).
   if (store.diagnostic) {
     drawDiagnostic(diagCtx, seen, transform);
     const modeLabel = { full: 'buste complet', shoulders: 'épaules seules', none: '—' }[mode];
     stats.textContent = `rendu : ${renderRate.fps} img/s\ninférence : ${inferRate.fps} /s\nétat : ${store.state}\nmode : ${modeLabel}`
-      + `\ncontour du corps : ${profileFilters.some((f) => f.value) ? profileFilters.map((f) => f.value?.toFixed(2) ?? '—').join(' ') : 'mesure en attente (bras écartés du corps)'}`
+      + `\ncontour du corps : ${profileFilters.some((f) => f.value) ? profileFilters.map((f) => f.value?.toFixed(2) ?? '—').join(' ') : 'non mesuré'}`
       + `\néclairage : ${tint.map((c) => c.toFixed(2)).join(' ')}`
       + `\ncouleur : ${store.colorId ?? '—'}${recolorMs === null ? '' : ` (dernière recoloration ${recolorMs.toFixed(0)} ms)`}`
-      + `\nskinning : ${skinMs.toFixed(3)} ms (bras G ${armBlend.left.toFixed(2)}, D ${armBlend.right.toFixed(2)})`;
+      + `\nskinning : ${skinMs.toFixed(3)} ms (bras G ${armBlend.left.toFixed(2)}, D ${armBlend.right.toFixed(2)})`
+      + xrLine();
   }
 }
+
+// État de la session WebXR (mode diagnostic) : mode, WebGPU, images reçues, hit-test, ancre.
+function xrLine() {
+  const x = ctx.gfx?.xrStatus?.();
+  if (!x) return '';
+  if (!x.active) return `\nWebXR : ${x.note || 'aucune session'}`;
+  return `\nWebXR${xrEmulated ? ' (appareil émulé)' : ''} : ${x.mode}, webgpu ${x.webgpuLayer ? 'actif' : 'non accordé'}, ${x.frames} images XR`
+    + (x.mode === 'immersive-ar' ? `, hit-test ${x.hitResults}, ancres ${x.anchors}${x.anchorDistance != null ? ` (${x.anchorDistance.toFixed(2)} m)` : ''}`
+      + `\n  hauteur ${x.height?.toFixed(2) ?? '—'} m, plans ${x.planes}\n  features : ${x.features.join(', ')}` : '')
+    + (x.note ? `\n  ${x.note}` : '');
+}
+
+// Bouton « Session WebXR immersive » : visible seulement si l'appareil supporte immersive-ar. Sur un téléphone,
+// la session prend la caméra et l'écran : le miroir revient à la fin de la session.
+navigator.xr?.isSessionSupported?.('immersive-ar').then((ok) => {
+  const b = document.getElementById('btn-xr');
+  if (!ok || !b || xrEmulated) return; // émulé : la session immersive est déjà ouverte par « Démarrer »
+  b.hidden = false;
+  b.addEventListener('click', () => ctx.gfx?.startImmersiveSession().catch((e) => console.warn('[XR]', e.message)));
+}).catch(() => {});
 
 bindControls({
   // « Démarrer » essaie le haut affiché (ou le premier du catalogue) : même chemin que la boutique.
