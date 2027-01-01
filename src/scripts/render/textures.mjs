@@ -1,4 +1,4 @@
-// Propriétaire : Tasnim — S3 (chargement), S5 (recoloration HSV OpenCV.js, F06 ; luminosité)
+// Propriétaire : Tasnim — S3 (chargement), S5 (recoloration Lab, F06 ; luminosité)
 
 /**
  * Charge le PNG transparent d'un haut. Limiter la taille (≤ 1024 px) pour la mémoire GPU.
@@ -122,19 +122,96 @@ export function defringe(data, W, H, radius = 4) {
   return data;
 }
 
+// ─── Recoloration Lab (F06) ──────────────────────────────────────────────────
+// Espace CIELab (blanc D65) : L = clarté 0..100, a = vert↔rouge, b = bleu↔jaune. Contrairement à HSV, la
+// clarté y est séparée de la couleur : on peut éclaircir un vêtement noir sans perdre ses plis.
+
+const D65 = [0.95047, 1, 1.08883];
+const DELTA = 6 / 29;
+// sRGB 8 bits → linéaire : 256 valeurs seulement, calculées une fois.
+const SRGB_TO_LINEAR = Float64Array.from({ length: 256 }, (_, v) => {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+const fLab = (t) => (t > DELTA ** 3 ? Math.cbrt(t) : t / (3 * DELTA * DELTA) + 4 / 29);
+const fLabInv = (t) => (t > DELTA ? t ** 3 : 3 * DELTA * DELTA * (t - 4 / 29));
+const toByte = (c) => {
+  const v = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
+  return Math.round(Math.min(1, Math.max(0, v)) * 255);
+};
+
 /**
- * Génère une variante de couleur avec OpenCV.js, UNE fois au chargement (puis cache).
- * TODO (Tasnim, S5) :
- *  - img → cv.imread(canvas) (RGBA) ; séparer l'alpha (cv.split)
- *  - cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV) ; remplacer H (0..180 en 8 bits) et ajuster S
- *  - garder V : les plis et les ombres sont préservés
- *  - revenir en RGB, remettre l'alpha (cv.merge), cv.imshow vers un canvas → THREE.CanvasTexture
- *  - .delete() sur chaque Mat
- * @param {{hue:number, saturation:number}} target  hue en degrés 0..360
- * @returns {HTMLCanvasElement}
+ * Couleur sRGB 8 bits → CIELab.
+ * @param {number} r  @param {number} g  @param {number} b  0..255
+ * @returns {number[]} [L, a, b]
  */
-export function recolorHSV(cv, image, target) {
-  throw new Error('recolorHSV() pas encore implémenté (Tasnim, S5)');
+export function srgbToLab(r, g, b) {
+  const R = SRGB_TO_LINEAR[r], G = SRGB_TO_LINEAR[g], B = SRGB_TO_LINEAR[b];
+  const fx = fLab((0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / D65[0]);
+  const fy = fLab(0.2126729 * R + 0.7151522 * G + 0.072175 * B);
+  const fz = fLab((0.0193339 * R + 0.119192 * G + 0.9503041 * B) / D65[2]);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+/**
+ * CIELab → sRGB 8 bits. Une couleur hors du gamut sRGB est ramenée dans [0, 255] canal par canal.
+ * @returns {number[]} [r, g, b]
+ */
+export function labToSrgb(L, a, b) {
+  const fy = (L + 16) / 116;
+  const X = D65[0] * fLabInv(fy + a / 500), Y = fLabInv(fy), Z = D65[2] * fLabInv(fy - b / 200);
+  return [
+    toByte(3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z),
+    toByte(-0.969266 * X + 1.8760108 * Y + 0.041556 * Z),
+    toByte(0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z),
+  ];
+}
+
+/**
+ * Variante de couleur d'un vêtement, calculée UNE fois par couleur (puis mise en cache, voir main.mjs).
+ * Pourquoi pas « remplacer H, garder V » (HSV) : un vêtement noir a V ≈ 0 et resterait presque noir.
+ * En Lab :
+ *  1. clarté médiane L̃ des pixels opaques (alpha ≥ 128) = clarté « typique » du tissu ;
+ *  2. chaque pixel garde son écart à cette médiane (plis, coutures, ombres), multiplié par `detail` et borné
+ *     à ±`maxDelta`, autour de la clarté visée : L' = clamp(L_cible + detail · (L − L̃), 0, 100) ;
+ *  3. a et b prennent la valeur visée : le tissu entier prend la nouvelle couleur.
+ * L'alpha n'est jamais modifié ; les pixels totalement transparents restent intacts.
+ *
+ * @param {Uint8ClampedArray|Uint8Array} data  RGBA, modifié sur place
+ * @param {number} W  @param {number} H
+ * @param {{L:number, a:number, b:number}} target  couleur visée en Lab
+ * @param {{detail?: number, maxDelta?: number}} [options]  detail = 1 : écarts gardés tels quels
+ * @returns {{medianL: number}}  clarté médiane d'origine (NaN si aucun pixel opaque : image inchangée)
+ */
+export function recolorLab(data, W, H, target, { detail = 1, maxDelta = 40 } = {}) {
+  const N = W * H;
+  const Ls = new Float32Array(N);
+  // Histogramme de L au quart d'unité : médiane exacte à 0,25 près, sans trier 700 000 valeurs.
+  const BINS = 401;
+  const hist = new Uint32Array(BINS);
+  let opaque = 0;
+  for (let i = 0; i < N; i++) {
+    const p = i * 4;
+    if (data[p + 3] === 0) continue;
+    const L = srgbToLab(data[p], data[p + 1], data[p + 2])[0];
+    Ls[i] = L;
+    if (data[p + 3] >= 128) { hist[Math.min(BINS - 1, Math.max(0, Math.round(L * 4)))]++; opaque++; }
+  }
+  if (!opaque) return { medianL: NaN };
+  let medianL = 0;
+  for (let k = 0, seen = 0; k < BINS; k++) {
+    seen += hist[k];
+    if (seen * 2 >= opaque) { medianL = k / 4; break; }
+  }
+  for (let i = 0; i < N; i++) {
+    const p = i * 4;
+    if (data[p + 3] === 0) continue;
+    const d = Math.max(-maxDelta, Math.min(maxDelta, detail * (Ls[i] - medianL)));
+    const L = Math.max(0, Math.min(100, target.L + d));
+    const [r, g, b] = labToSrgb(L, target.a, target.b);
+    data[p] = r; data[p + 1] = g; data[p + 2] = b;
+  }
+  return { medianL };
 }
 
 /**

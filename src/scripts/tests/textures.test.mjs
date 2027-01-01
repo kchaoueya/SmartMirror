@@ -72,3 +72,74 @@ test('les encolures du catalogue restent dans leur image et au-dessus des épaul
     assert.ok(cy + ry < g.anchors[3][1], `${g.id} : ouverture au-dessus de l'ourlet`);
   }
 });
+
+// ─── Recoloration Lab (F06) ──────────────────────────────────────────────────
+import { srgbToLab, labToSrgb, recolorLab } from '../render/textures.mjs';
+
+/** Image W×1 : une couleur de tissu par pixel (alpha 255), puis les pixels donnés tels quels. */
+const strip = (pixels) => Uint8ClampedArray.from(pixels.flat());
+const labAt = (d, i) => srgbToLab(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg} : ${a.toFixed(2)} au lieu de ${b.toFixed(2)}`);
+const PINK = { L: 60, a: 40, b: 5 };
+
+test('srgbToLab / labToSrgb : blanc, noir, aller-retour à 1 près', () => {
+  near(srgbToLab(255, 255, 255)[0], 100, 0.01, 'L du blanc');
+  near(srgbToLab(0, 0, 0)[0], 0, 0.01, 'L du noir');
+  for (const c of [[200, 30, 40], [12, 12, 12], [90, 160, 220], [128, 128, 128]]) {
+    const back = labToSrgb(...srgbToLab(...c));
+    back.forEach((v, k) => near(v, c[k], 1, `canal ${k} de ${c}`));
+  }
+});
+
+test('recolorLab : un vêtement NOIR prend la clarté et la couleur visées, ses plis restent', () => {
+  // Noir avec un pli plus clair (20) et un pli plus sombre (5) : médiane = noir 12.
+  const d = strip([[12, 12, 12, 255], [12, 12, 12, 255], [12, 12, 12, 255], [20, 20, 20, 255], [5, 5, 5, 255]]);
+  const before = [0, 3, 4].map((i) => labAt(d, i)[0]);
+  const { medianL } = recolorLab(d, 5, 1, PINK);
+  near(medianL, before[0], 0.25, 'médiane');
+  const [L0, a0, b0] = labAt(d, 0);
+  near(L0, PINK.L, 0.6, 'clarté du tissu');
+  near(a0, PINK.a, 1.5, 'a');
+  near(b0, PINK.b, 1.5, 'b');
+  near(labAt(d, 3)[0] - L0, before[1] - before[0], 0.8, 'pli clair gardé');
+  near(labAt(d, 4)[0] - L0, before[2] - before[0], 0.8, 'pli sombre gardé');
+});
+
+test('recolorLab : un vêtement GRIS devient rose, un vêtement COLORÉ change de teinte', () => {
+  for (const src of [[128, 128, 128], [40, 60, 200]]) {
+    const d = strip([[...src, 255], [...src, 255]]);
+    recolorLab(d, 2, 1, PINK);
+    const [L, a, b] = labAt(d, 0);
+    near(L, PINK.L, 0.6, `L depuis ${src}`);
+    near(a, PINK.a, 1.5, `a depuis ${src}`);
+    near(b, PINK.b, 1.5, `b depuis ${src}`);
+    assert.ok(d[0] > d[1] && d[0] > d[2], `rouge dominant depuis ${src} : ${[...d.slice(0, 3)]}`);
+  }
+});
+
+test('recolorLab : alpha jamais modifié, pixels transparents intacts, semi-transparents recolorés', () => {
+  const d = strip([[128, 128, 128, 255], [128, 128, 128, 255], [50, 60, 70, 0], [128, 128, 128, 40]]);
+  recolorLab(d, 4, 1, PINK);
+  assert.deepEqual([d[3], d[7], d[11], d[15]], [255, 255, 0, 40], 'alpha');
+  assert.deepEqual([...d.slice(8, 12)], [50, 60, 70, 0], 'pixel transparent intact');
+  near(labAt(d, 3)[1], PINK.a, 1.5, 'bord semi-transparent recoloré');
+});
+
+test('recolorLab : écarts multipliés par detail puis bornés ; clarté bornée à [0, 100]', () => {
+  // Médiane gris moyen ; un pixel blanc (écart ≈ +46) est borné à maxDelta.
+  const d = strip([[128, 128, 128, 255], [128, 128, 128, 255], [255, 255, 255, 255]]);
+  const medL = srgbToLab(128, 128, 128)[0];
+  recolorLab(d, 3, 1, { L: 50, a: 0, b: 0 }, { detail: 0.5, maxDelta: 10 });
+  near(labAt(d, 2)[0], 60, 0.6, 'écart ×0,5 puis borné à +10');
+  const e = strip([[128, 128, 128, 255], [128, 128, 128, 255], [255, 255, 255, 255]]);
+  recolorLab(e, 3, 1, { L: 95, a: 0, b: 0 });
+  near(labAt(e, 2)[0], 100, 0.6, 'clarté bornée à 100');
+  assert.ok(medL > 50 && medL < 56);
+});
+
+test('recolorLab : image sans pixel opaque inchangée', () => {
+  const d = strip([[10, 20, 30, 0], [40, 50, 60, 100]]);
+  const before = [...d];
+  assert.ok(Number.isNaN(recolorLab(d, 2, 1, PINK).medianL));
+  assert.deepEqual([...d], before);
+});
