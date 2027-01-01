@@ -20,7 +20,7 @@ import { Placement, shoulderRatio, cornersOutside } from './vision/placement.mjs
 
 import { createRenderer, THREE } from './render/renderer.mjs';
 import { GarmentMesh } from './render/garment-mesh.mjs';
-import { loadGarmentTexture, sceneTint, TextureCache } from './render/textures.mjs';
+import { loadGarmentTexture, sceneTint, TextureCache, variantTexture, printMask, hexToLab } from './render/textures.mjs';
 
 const INFERENCE_INTERVAL_MS = 66; // ≈ 15 inférences/s, à fixer après les mesures S1
 // Délai avant masquage (F08) : ≈ 7 inférences manquées à 15/s. Plus court, le vêtement clignote au moindre
@@ -87,6 +87,11 @@ let lastFrame = null; // dimensions de l'affichage (largeur des épaules relativ
 // libérée à l'écran) ; une sélection dépassée par un clic plus récent est abandonnée et libérée.
 let garmentTextures = new TextureCache();
 let selecting = 0;
+// Couleurs (F06) : masque des logos du haut affiché (calculé une fois, commun à ses couleurs), dernière
+// demande de couleur (une couleur terminée après un clic plus récent est ignorée), coût de la dernière recoloration.
+let printKeep = null;
+let coloring = 0;
+let recolorMs = null;
 
 function selectGarment(g) {
   const token = ++selecting; // AVANT le retour anticipé : annule aussi un chargement d'un autre haut en cours
@@ -99,15 +104,53 @@ function selectGarment(g) {
       garmentTextures.clear();
       garmentTextures = cache;
       shown = g;
+      printKeep = null;
+      coloring++; // une couleur de l'ancien haut en cours de calcul ne sera pas posée
       store.colorId = 'original';
-      // Pastilles (F06). La recoloration elle-même est branchée à l'étape suivante (1.6).
-      buildColors(g, store.colorId, (colorId) => { store.colorId = colorId; console.info('[Couleur] choisie :', colorId); });
+      recolorMs = null;
+      buildColors(g, store.colorId, selectColor);
       store.fit = g.fit;
       skin = prepareSkin(g);
       ctx.garment?.setGeometry(skin.uv, skin.mesh.index, skin.mesh.part, skin.shade);
     })
     .catch(e => console.warn('[Texture] chargement échoué :', e.message));
 }
+/**
+ * Change la couleur du haut affiché (F06) SANS interrompre l'essayage : seule la texture du maillage change.
+ * Caméra, suivi, filtres et « Placez-vous » (3-2-1) ne sont pas touchés : la boucle continue à l'image suivante.
+ * Chaque couleur est calculée au premier choix (recoloration Lab, logos protégés) puis reprise du cache.
+ * @param {string} colorId  'original' ou l'id d'une couleur du catalogue
+ */
+function selectColor(colorId) {
+  const g = shown;
+  if (!g || colorId === store.colorId) return Promise.resolve();
+  const token = ++coloring;
+  const color = g.colors.find((c) => c.id === colorId);
+  const cache = garmentTextures;
+  const make = async () => {
+    const original = await cache.get('original', () => loadGarmentTexture(THREE, g.texture, g));
+    const pixels = original?.userData.pixels;
+    if (!pixels) throw new Error('pixels du vêtement indisponibles (texture non nettoyée)');
+    const t0 = performance.now();
+    printKeep ??= printMask(pixels.data, pixels.width, pixels.height); // une fois par haut
+    const tex = variantTexture(THREE, pixels, hexToLab(color.hex), { keep: printKeep, detail: g.recolorDetail ?? 1 });
+    recolorMs = performance.now() - t0;
+    console.info(`[Couleur] ${g.id} / ${colorId} : ${recolorMs.toFixed(0)} ms (une seule fois)`);
+    return tex;
+  };
+  return cache.get(colorId, colorId === 'original' || !color ? () => null : make)
+    .then((tex) => {
+      if (token !== coloring || g !== shown || cache !== garmentTextures) return; // dépassée par un clic plus récent
+      if (!tex) throw new Error(`couleur inconnue : « ${colorId} »`);
+      ctx.garment?.setTexture(tex);
+      store.colorId = colorId;
+    })
+    .catch((e) => {
+      console.warn('[Couleur] changement impossible :', e.message);
+      if (g === shown) buildColors(g, store.colorId, selectColor); // pastilles remises sur la couleur affichée
+    });
+}
+
 const renderRate = new RateCounter();
 const inferRate = new RateCounter();
 let loopId = 0;
@@ -371,6 +414,7 @@ function loop(now) {
     stats.textContent = `rendu : ${renderRate.fps} img/s\ninférence : ${inferRate.fps} /s\nétat : ${store.state}\nmode : ${modeLabel}`
       + `\ncontour du corps : ${profileFilters.some((f) => f.value) ? profileFilters.map((f) => f.value?.toFixed(2) ?? '—').join(' ') : 'mesure en attente (bras écartés du corps)'}`
       + `\néclairage : ${tint.map((c) => c.toFixed(2)).join(' ')}`
+      + `\ncouleur : ${store.colorId ?? '—'}${recolorMs === null ? '' : ` (dernière recoloration ${recolorMs.toFixed(0)} ms)`}`
       + `\nskinning : ${skinMs.toFixed(3)} ms (bras G ${armBlend.left.toFixed(2)}, D ${armBlend.right.toFixed(2)})`;
   }
 }

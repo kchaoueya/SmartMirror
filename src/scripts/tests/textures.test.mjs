@@ -262,3 +262,12 @@ test('TextureCache : une création qui échoue n’est pas gardée', async () =>
   assert.equal(cache.size, 0);
   assert.equal((await cache.get('rose', fakeTexture)).name, 'rose');
 });
+
+import { hexToLab } from '../render/textures.mjs';
+
+test('hexToLab : même résultat que srgbToLab sur les composantes du code hexadécimal', () => {
+  near(hexToLab('#ffffff').L, 100, 0.01, 'blanc');
+  near(hexToLab('#000000').L, 0, 0.01, 'noir');
+  const [L, a, b] = srgbToLab(0xb5, 0x83, 0x5a);
+  assert.deepEqual(hexToLab('#B5835A'), { L, a, b });
+});
