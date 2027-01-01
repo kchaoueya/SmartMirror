@@ -2,7 +2,7 @@
 // Le squelette démarre même si les modules ne sont pas encore implémentés : l'erreur s'affiche dans le statut.
 import { AppState, DEFAULT_ADJUST } from './contracts.mjs';
 import { store, setState, onStateChange } from './state.mjs';
-import { renderState, bindControls, resetControls, loadCatalog, buildCatalog, showPlacement } from './ui/ui.mjs';
+import { renderState, bindControls, resetControls, loadCatalog, buildCatalog, buildColors, showPlacement } from './ui/ui.mjs';
 import { drawDiagnostic, clearDiagnostic } from './ui/diagnostic.mjs';
 import { RateCounter } from './metrics/metrics.mjs';
 import { registerServiceWorker, setupOfflineBadge } from './ui/pwa.mjs';
@@ -99,6 +99,9 @@ function selectGarment(g) {
       garmentTextures.clear();
       garmentTextures = cache;
       shown = g;
+      store.colorId = 'original';
+      // Pastilles (F06). La recoloration elle-même est branchée à l'étape suivante (1.6).
+      buildColors(g, store.colorId, (colorId) => { store.colorId = colorId; console.info('[Couleur] choisie :', colorId); });
       store.fit = g.fit;
       skin = prepareSkin(g);
       ctx.garment?.setGeometry(skin.uv, skin.mesh.index, skin.mesh.part, skin.shade);
