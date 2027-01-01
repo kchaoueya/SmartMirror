@@ -180,38 +180,139 @@ export function labToSrgb(L, a, b) {
  * @param {Uint8ClampedArray|Uint8Array} data  RGBA, modifié sur place
  * @param {number} W  @param {number} H
  * @param {{L:number, a:number, b:number}} target  couleur visée en Lab
- * @param {{detail?: number, maxDelta?: number}} [options]  detail = 1 : écarts gardés tels quels
+ * Les pixels protégés (`keep`, voir printMask) gardent leur couleur et ne comptent pas dans la médiane ;
+ * un bord adouci (0 < keep < 255) mélange l'original et la nouvelle couleur.
+ * @param {{detail?: number, maxDelta?: number, keep?: Uint8Array|null}} [options]  detail = 1 : écarts gardés tels quels
  * @returns {{medianL: number}}  clarté médiane d'origine (NaN si aucun pixel opaque : image inchangée)
  */
-export function recolorLab(data, W, H, target, { detail = 1, maxDelta = 40 } = {}) {
+export function recolorLab(data, W, H, target, { detail = 1, maxDelta = 40, keep = null } = {}) {
   const N = W * H;
   const Ls = new Float32Array(N);
-  // Histogramme de L au quart d'unité : médiane exacte à 0,25 près, sans trier 700 000 valeurs.
-  const BINS = 401;
-  const hist = new Uint32Array(BINS);
-  let opaque = 0;
+  const fabric = new Uint8Array(N); // pixels qui entrent dans la médiane
   for (let i = 0; i < N; i++) {
     const p = i * 4;
     if (data[p + 3] === 0) continue;
-    const L = srgbToLab(data[p], data[p + 1], data[p + 2])[0];
-    Ls[i] = L;
-    if (data[p + 3] >= 128) { hist[Math.min(BINS - 1, Math.max(0, Math.round(L * 4)))]++; opaque++; }
+    Ls[i] = srgbToLab(data[p], data[p + 1], data[p + 2])[0];
+    fabric[i] = data[p + 3] >= 128 && !(keep && keep[i] >= 128) ? 1 : 0;
   }
-  if (!opaque) return { medianL: NaN };
-  let medianL = 0;
-  for (let k = 0, seen = 0; k < BINS; k++) {
-    seen += hist[k];
-    if (seen * 2 >= opaque) { medianL = k / 4; break; }
-  }
+  const medianL = histMedian(Ls, fabric, 0, 100);
+  if (Number.isNaN(medianL)) return { medianL };
   for (let i = 0; i < N; i++) {
     const p = i * 4;
-    if (data[p + 3] === 0) continue;
+    const k = keep ? keep[i] / 255 : 0;
+    if (data[p + 3] === 0 || k === 1) continue;
     const d = Math.max(-maxDelta, Math.min(maxDelta, detail * (Ls[i] - medianL)));
     const L = Math.max(0, Math.min(100, target.L + d));
-    const [r, g, b] = labToSrgb(L, target.a, target.b);
-    data[p] = r; data[p + 1] = g; data[p + 2] = b;
+    const rgb = labToSrgb(L, target.a, target.b);
+    for (let c = 0; c < 3; c++) data[p + c] = Math.round(rgb[c] * (1 - k) + data[p + c] * k);
   }
   return { medianL };
+}
+
+/**
+ * Médiane des valeurs[i] où use[i] = 1, par histogramme au quart d'unité sur [min, max] : exacte à 0,25
+ * près, sans trier 700 000 valeurs. NaN si aucune valeur retenue.
+ */
+function histMedian(values, use, min, max) {
+  const bins = Math.round((max - min) * 4) + 1;
+  const hist = new Uint32Array(bins);
+  let n = 0;
+  for (let i = 0; i < values.length; i++) {
+    if (!use[i]) continue;
+    hist[Math.min(bins - 1, Math.max(0, Math.round((values[i] - min) * 4)))]++;
+    n++;
+  }
+  for (let k = 0, seen = 0; k < bins; k++) {
+    seen += hist[k];
+    if (seen * 2 >= n && n) return min + k / 4;
+  }
+  return NaN;
+}
+
+/**
+ * Masque de protection des logos, étiquettes et imprimés : sans lui, ils seraient recolorés avec le tissu.
+ * Un pixel opaque est un imprimé s'il s'écarte de la couleur ATTENDUE du tissu à sa clarté (Lab) :
+ *  - couleur : une ombre du tissu garde la même teinte, avec une saturation (chroma) qui baisse avec la
+ *    clarté. La couleur attendue est donc la teinte médiane, de chroma C̃ · min(1, L / L̃). Écart en (a, b)
+ *    à cette couleur > `chroma` : logo d'une autre teinte, ou blanc/noir sur un tissu coloré. Tissu presque
+ *    neutre (C̃ < 6, gris, noir) : simple distance à la couleur médiane ;
+ *  - clarté : plus clair que L̃ de plus de `light` (imprimé blanc sur un tissu noir).
+ * Pixels sombres (L < L̃ / 2) : toujours du tissu. Un pli profond (aisselle) et un imprimé noir s'y
+ * ressemblent ; protéger le pli laisserait une trace de l'ancienne couleur, alors qu'un imprimé noir recoloré
+ * reste très sombre (écart de clarté gardé) et donc lisible.
+ * Limites : un imprimé de MÊME teinte, seulement plus saturé, n'est pas reconnu ; un imprimé noir prend une
+ * nuance très sombre de la nouvelle couleur.
+ * Nettoyage : ouverture 3×3 (érosion puis dilatation : les points isolés disparaissent), dilatation de `grow`
+ * px (bord anticrénelé du logo), puis moyenne 3×3 pour un bord adouci.
+ * @param {Uint8ClampedArray|Uint8Array} data  RGBA (non modifié)
+ * @param {number} W  @param {number} H
+ * @param {{chroma?: number, light?: number, grow?: number}} [options]
+ * @returns {Uint8Array} 0 = tissu (recoloré), 255 = protégé, valeurs intermédiaires au bord
+ */
+export function printMask(data, W, H, { chroma = 14, light = 35, grow = 2 } = {}) {
+  const N = W * H;
+  const lab = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+  const opaque = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const p = i * 4;
+    if (data[p + 3] < 128) continue;
+    opaque[i] = 1;
+    const v = srgbToLab(data[p], data[p + 1], data[p + 2]);
+    for (let c = 0; c < 3; c++) lab[c][i] = v[c];
+  }
+  const [mL, ma, mb] = [histMedian(lab[0], opaque, 0, 100), histMedian(lab[1], opaque, -128, 128),
+    histMedian(lab[2], opaque, -128, 128)];
+  let m = new Uint8Array(N);
+  if (Number.isNaN(mL)) return m;
+  const mc = Math.hypot(ma, mb);
+  const [ux, uy] = mc >= 6 ? [ma / mc, mb / mc] : [0, 0]; // direction de la teinte médiane
+  for (let i = 0; i < N; i++) {
+    if (!opaque[i]) continue;
+    const L = lab[0][i], a = lab[1][i], b = lab[2][i];
+    if (L < mL / 2) continue; // sombre : tissu (voir plus haut)
+    let dev;
+    if (mc < 6) dev = Math.hypot(a - ma, b - mb);
+    else {
+      const expected = mc * Math.min(1, Math.max(0, L / mL));
+      dev = Math.hypot(a * ux + b * uy - expected, a * uy - b * ux); // écart le long de la teinte, et de côté
+    }
+    if (dev > chroma || L - mL > light) m[i] = 1;
+  }
+  m = morph(morph(m, W, H, 1, true), W, H, 1 + grow, false);
+  // Bord adouci : moyenne 3×3, puis rien hors du vêtement.
+  const sum = integralOf(m, W, H);
+  const out = new Uint8Array(N);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (data[i * 4 + 3]) out[i] = Math.round((255 * boxSum(sum, W, H, x, y, 1)) / boxArea(W, H, x, y, 1));
+  }
+  return out;
+}
+
+/** Image intégrale d'un masque 0/1 : (W + 1) × (H + 1). */
+function integralOf(m, W, H) {
+  const s = new Uint32Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) {
+    let row = 0;
+    for (let x = 0; x < W; x++) { row += m[y * W + x]; s[(y + 1) * (W + 1) + x + 1] = s[y * (W + 1) + x + 1] + row; }
+  }
+  return s;
+}
+function boxSum(s, W, H, x, y, r) {
+  const x0 = Math.max(0, x - r), y0 = Math.max(0, y - r), x1 = Math.min(W, x + r + 1), y1 = Math.min(H, y + r + 1);
+  return s[y1 * (W + 1) + x1] - s[y0 * (W + 1) + x1] - s[y1 * (W + 1) + x0] + s[y0 * (W + 1) + x0];
+}
+const boxArea = (W, H, x, y, r) => (Math.min(W, x + r + 1) - Math.max(0, x - r)) * (Math.min(H, y + r + 1) - Math.max(0, y - r));
+
+/** Érosion (erode = true) ou dilatation d'un masque 0/1 par un carré de rayon r : coût linéaire. */
+function morph(m, W, H, r, erode) {
+  const s = integralOf(m, W, H);
+  const out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const n = boxSum(s, W, H, x, y, r);
+    out[y * W + x] = erode ? (n === boxArea(W, H, x, y, r) ? 1 : 0) : (n > 0 ? 1 : 0);
+  }
+  return out;
 }
 
 /**

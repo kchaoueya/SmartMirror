@@ -143,3 +143,73 @@ test('recolorLab : image sans pixel opaque inchangée', () => {
   assert.ok(Number.isNaN(recolorLab(d, 2, 1, PINK).medianL));
   assert.deepEqual([...d], before);
 });
+
+// ─── Masque des logos et imprimés ───────────────────────────────────────────
+import { printMask } from '../render/textures.mjs';
+
+/** Tissu W×H de couleur `c`, avec des plis (clarté ±12 en bandes) et un carré `logo` optionnel. */
+function fabric(W, H, c, logo = null) {
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const fold = x % 8 < 2 ? -12 : x % 8 === 4 ? 10 : 0;
+    const inLogo = logo && x >= logo.x && x < logo.x + logo.s && y >= logo.y && y < logo.y + logo.s;
+    d.set(inLogo ? [...logo.c, 255] : [c[0] + fold, c[1] + fold, c[2] + fold, 255], (y * W + x) * 4);
+  }
+  return d;
+}
+const maskAt = (m, W, x, y) => m[y * W + x];
+
+test('printMask : tissu uni avec plis → rien de protégé', () => {
+  const W = 30, H = 30;
+  assert.ok(printMask(fabric(W, H, [200, 110, 130]), W, H).every((v) => v === 0));
+});
+
+test('printMask : logo blanc sur rose et imprimé blanc sur noir protégés, tissu autour libre', () => {
+  const W = 40, H = 40;
+  for (const c of [[200, 110, 130], [25, 25, 25]]) {
+    const m = printMask(fabric(W, H, c, { x: 15, y: 15, s: 8, c: [245, 245, 245] }), W, H);
+    assert.equal(maskAt(m, W, 18, 18), 255, `centre du logo sur ${c}`);
+    assert.equal(maskAt(m, W, 15, 15), 255, `coin du logo sur ${c}`);
+    assert.equal(maskAt(m, W, 3, 3), 0, `tissu loin du logo sur ${c}`);
+    const edge = maskAt(m, W, 15 - 3, 18); // grow = 2 : bord adouci juste au-delà
+    assert.ok(edge > 0 && edge < 255, `bord adouci sur ${c} : ${edge}`);
+  }
+});
+
+test('printMask : un point isolé (bruit, peluche) est ignoré', () => {
+  const W = 30, H = 30;
+  const m = printMask(fabric(W, H, [200, 110, 130], { x: 10, y: 10, s: 1, c: [20, 200, 20] }), W, H);
+  assert.ok(m.every((v) => v === 0));
+});
+
+test('recolorLab + printMask : le logo garde sa couleur, le tissu change, la médiane ignore le logo', () => {
+  const W = 40, H = 40;
+  const d = fabric(W, H, [200, 110, 130], { x: 10, y: 10, s: 16, c: [30, 60, 200] }); // grand logo bleu
+  const before = Uint8ClampedArray.from(d);
+  const plain = fabric(W, H, [200, 110, 130]);
+  const keep = printMask(d, W, H);
+  const { medianL } = recolorLab(d, W, H, { L: 50, a: 0, b: 0 }, { keep });
+  near(medianL, recolorLab(plain, W, H, { L: 50, a: 0, b: 0 }).medianL, 0.25, 'médiane du tissu seul');
+  const i = (18 * W + 18) * 4;
+  assert.deepEqual([...d.slice(i, i + 4)], [...before.slice(i, i + 4)], 'logo intact');
+  const j = (35 * W + 35) * 4;
+  assert.ok(Math.abs(d[j] - d[j + 1]) <= 2, `tissu devenu gris : ${[...d.slice(j, j + 3)]}`);
+});
+
+test('printMask : ombre et pli profond restent du tissu ; un logo noir recoloré reste très sombre', () => {
+  const W = 40, H = 40;
+  const d = fabric(W, H, [200, 110, 130]);
+  // Aisselle : bande du tissu à 55 % de sa couleur, sur les 8 dernières colonnes.
+  for (let y = 0; y < H; y++) for (let x = 32; x < W; x++) {
+    const i = (y * W + x) * 4;
+    for (let c = 0; c < 3; c++) d[i + c] = Math.round(d[i + c] * 0.55);
+  }
+  for (let y = 10; y < 18; y++) for (let x = 10; x < 18; x++) d.set([15, 15, 15, 255], (y * W + x) * 4);
+  d.set([51, 14, 21, 255], (25 * W + 20) * 4); // pli d'aisselle : très sombre et saturé (photo tshirt-rose)
+  const m = printMask(d, W, H);
+  assert.equal(maskAt(m, W, 37, 30), 0, 'ombre non protégée');
+  assert.equal(maskAt(m, W, 20, 25), 0, 'pli profond non protégé');
+  assert.equal(maskAt(m, W, 13, 13), 0, 'logo noir : tissu');
+  recolorLab(d, W, H, { L: 60, a: 0, b: -40 }, { keep: m });
+  assert.ok(labAt(d, 13 * W + 13)[0] <= 25, `logo noir resté sombre : L = ${labAt(d, 13 * W + 13)[0].toFixed(1)}`);
+});
