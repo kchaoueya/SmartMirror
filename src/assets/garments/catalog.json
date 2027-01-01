@@ -33,7 +33,11 @@
       "size": [600, 900],
       "anchors": [[188, 258], [409, 258], [409, 605], [188, 605]],
       "fit": { "ks": 1.32, "kh": 1.32, "dc": 0.1, "db": 0.08 },
-      "colors": [],
+      "colors": [
+        { "id": "bleu-ciel", "name": "Bleu ciel", "hex": "#8fb3d9" },
+        { "id": "rose-poudre", "name": "Rose poudré", "hex": "#d8a5a8" },
+        { "id": "vert-olive", "name": "Vert olive", "hex": "#7a7d4a" }
+      ],
       "neck": [298, 232, 33, 12],
       "sleeves": [[145, 535], [453, 531]]
     },
@@ -98,7 +102,12 @@
       "size": [648, 982],
       "anchors": [[158, 144], [490, 144], [521, 845], [147, 845]],
       "fit": { "ks": 1.32, "kh": 1.32, "dc": 0.1, "db": 0.08 },
-      "colors": [],
+      "colors": [
+        { "id": "camel", "name": "Camel", "hex": "#b5835a" },
+        { "id": "gris-clair", "name": "Gris clair", "hex": "#b9b9b9" },
+        { "id": "vert-sapin", "name": "Vert sapin", "hex": "#2f5d50" }
+      ],
+      "recolorDetail": 2,
       "sleeves": [[82, 558], [566, 565]],
       "source": { "dataset": "VITON-HD", "id": "00684_00", "license": "CC BY-NC 4.0 (research, citation required)" }
     },
@@ -264,7 +273,11 @@
       "size": [668, 769],
       "anchors": [[170, 57], [488, 57], [530, 744], [125, 744]],
       "fit": { "ks": 1.3, "kh": 1.3, "dc": 0.08, "db": 0.1 },
-      "colors": [],
+      "colors": [
+        { "id": "blanc-casse", "name": "Blanc cassé", "hex": "#ece7dc" },
+        { "id": "bleu-marine", "name": "Bleu marine", "hex": "#2b3a5c" },
+        { "id": "moutarde", "name": "Moutarde", "hex": "#d4a62a" }
+      ],
       "neck": [330, 30, 108, 83],
       "sleeves": [[105, 282], [558, 276]],
       "source": { "dataset": "VITON-HD", "id": "00013_00", "license": "CC BY-NC 4.0 (research, citation required)" }

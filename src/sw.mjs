@@ -5,7 +5,8 @@
 
 // Changer ce numéro à chaque modification de sw.mjs ou du catalogue : l'ancien cache sera supprimé.
 // v5 : réorganisation du projet (icônes sous /assets/icons, manifest.webmanifest).
-const CACHE_VERSION = 'v5';
+// v6 : couleurs des hauts dans le catalogue (F06).
+const CACHE_VERSION = 'v6';
 const CACHE_NAME = `smartmirror-${CACHE_VERSION}`;
 
 // « Coquille » de l'application : fichiers indispensables, téléchargés dès l'installation.

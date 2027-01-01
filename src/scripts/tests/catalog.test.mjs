@@ -120,3 +120,39 @@ test('source : facultatif (crédits VITON-HD) ; mal formé → avertissement, v�
   assert.equal(warnings.length, 2);
   assert.ok(warnings.every((w) => /source/.test(w)));
 });
+
+test('couleurs (F06) : les trois hauts unis ont au moins 3 couleurs valides et uniques', () => {
+  const json = JSON.parse(readFileSync(new URL('../../assets/garments/catalog.json', import.meta.url), 'utf8'));
+  const { catalog } = validateCatalog(json);
+  for (const id of ['pull-col-roule-noir', 'pull-gris', 'tshirt-rose']) {
+    const g = catalog.garments.find((x) => x.id === id);
+    assert.ok(g.colors.length >= 3, `${id} : ${g.colors.length} couleurs`);
+    assert.equal(new Set(g.colors.map((c) => c.id)).size, g.colors.length, `${id} : ids uniques`);
+    for (const c of g.colors) assert.match(c.hex, /^#[0-9a-f]{6}$/i, `${id} / ${c.id}`);
+  }
+});
+
+test('couleurs : une couleur mal décrite est écartée avec un avertissement, le haut reste', () => {
+  const colors = [
+    { id: 'rose', name: 'Rose', hex: '#d8a5a8' },
+    { id: 'rose', name: 'Doublon', hex: '#000000' },   // id en double
+    { id: 'original', name: 'Réservé', hex: '#ffffff' }, // id réservé à la photo d'origine
+    { id: 'bleu', name: 'Bleu', hex: 'bleu' },          // hex invalide
+    { id: 'vert', hex: '#00ff00' },                     // nom manquant
+  ];
+  const { catalog, warnings } = validateCatalog({ garments: [good({ colors })] });
+  assert.deepEqual(catalog.garments[0].colors.map((c) => c.id), ['rose']);
+  assert.equal(warnings.length, 4);
+  const notList = validateCatalog({ garments: [good({ colors: 'rose' })] });
+  assert.deepEqual(notList.catalog.garments[0].colors, []);
+  assert.equal(notList.warnings.length, 1);
+});
+
+test('recolorDetail : gardé s’il est dans (0, 4], sinon supprimé avec un avertissement', () => {
+  assert.equal(validateCatalog({ garments: [good({ recolorDetail: 2 })] }).catalog.garments[0].recolorDetail, 2);
+  for (const bad of [0, -1, 9, 'fort']) {
+    const { catalog, warnings } = validateCatalog({ garments: [good({ recolorDetail: bad })] });
+    assert.equal(catalog.garments[0].recolorDetail, undefined, String(bad));
+    assert.equal(warnings.length, 1);
+  }
+});
